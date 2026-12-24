@@ -859,6 +859,7 @@ export const korean: Partial<Record<string, string>> = {
   "Loading a rain-fed, balanced plan for {location}…": "{location}의 천수 재배 균형형 계획을 불러오는 중…",
   "I've loaded a plan for {location}. What would you like to explore?": "{location}의 계획을 불러왔습니다. 무엇을 살펴볼까요?",
   "Selected location: {location}": "선택한 위치: {location}",
+  "inches": "인치",
   "Change location": "위치 변경",
   "Cancel": "취소",
   "Enter a five-digit US ZIP code.": "미국 우편번호 다섯 자리를 입력하세요.",

@@ -106,6 +106,7 @@ export const messages = {
   "Your plan": "Tu plan",
   "Progress": "Progreso",
   "Language": "Idioma",
+  "inches": "pulgadas",
   "Teaching satellites to speak Farmer": "Enseñamos a los satélites a hablar el idioma del campo",
   "Hi, I'm Sprout": "Hola, soy Sprout",
   "Where is your field?": "¿Dónde está tu parcela?",

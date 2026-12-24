@@ -50,7 +50,7 @@
   ],
 
   // Field Watch: check every watched field each hour in the background (scheduled() in src/worker/index.ts).
-  // IMERG refresh: every 5 min, refresh at most one demo window before its cache expires (src/worker/imerg/refresh.ts).
+  // IMERG refresh: every 5 min, attempt one missing or expiring demo window at most (src/worker/imerg/refresh.ts).
   "triggers": { "crons": ["17 * * * *", "43 5 * * *", "*/5 * * * *"] },
 
   // NASA POWER snapshot refresh: daily at 05:43 UTC (second cron above) and POST /api/refresh/run (ADMIN_TOKEN).

@@ -1,11 +1,6 @@
-// Scheduled IMERG refresh: keeps the demo fields' IMERG comparisons readable without an operator.
-//
-// Late comparisons live one hour (cache-policy.ts) and the Field Watch card asks for the window ending on each field's
-// current data-through day, which advances daily. Operator warming (docs/imerg-demo-warm.md) therefore goes stale within
-// an hour. This cron refreshes at most ONE window per run, chosen as the missing or soonest-expiring one, and refreshes it
-// before it expires so public GETs never fall into a gap. One window per run keeps a cold fetch (~30 Earthdata + 1 POWER
-// subrequest) inside the Workers Free per-invocation subrequest budget. Final demo windows (365-day TTL) are filled only
-// when nothing Late is due. A failed window is skipped for FAILURE_BACKOFF_SECONDS so it cannot starve the others.
+// Best-effort refresh: at most one missing or expiring demo window per tick. Prioritize Late
+// for each field's current data-through day, then historical Final. Rollover, provider latency
+// and failure backoff can leave gaps; public reads must not extend expired observations.
 import type { Env } from "../env";
 import { putCached } from "../lib/cache";
 import { latestRuns, WATCHED_FIELDS, type WatchedField } from "../fieldwatch/run";

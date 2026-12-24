@@ -1,6 +1,5 @@
 import type { Env } from "../env";
-import { cached, putCached } from "../lib/cache";
-import { imergTtlSeconds } from "./cache-policy";
+import { cachedWindow } from "./cache-policy";
 import { retrieveSubset, shift, days, TIME_NOTE, type Subset, type Stream } from "./client";
 export interface Comparison {
   state: "available";
@@ -19,22 +18,16 @@ export function compare(imerg: Subset, power: Comparison["power"]): Comparison {
   const imergMm = complete(imerg.observations.map((d) => d.mm)), powerMm = complete(power.values);
   return { state: "available", start: imerg.start, end: imerg.end, imergMm, powerMm, differenceMm: imergMm === null || powerMm === null ? null : imergMm - powerMm, equivalentIntervals: false, note: TIME_NOTE, imerg, power };
 }
-export const comparisonKey = (field: string, end: string, stream: Stream) => `imerg-comparison:V07:qa1:${stream}:${field}:${end}`;
-/** Warm one field's comparison. `force` recomputes and overwrites a still-valid cached copy (scheduled refresh before
- *  expiry, so public reads never see a gap); the subset/per-day caches below it are still reused while valid. */
+export const comparisonKey = (field: string, end: string, stream: Stream) => `imerg-comparison:V07:${stream === "late" ? "qa2" : "qa1"}:${stream}:${field}:${end}`;
+/** Refresh Late from source; Final retains its historical subset and day caches. */
 export async function warmComparison(env: Env, f: { id: string; lat: number; lon: number }, end: string, stream: Stream, opts: { force?: boolean } = {}): Promise<Comparison> {
-  const key = comparisonKey(f.id, end, stream), ttl = imergTtlSeconds(stream);
-  if (opts.force && env.DB) {
-    const value = await computeComparison(env, f, end, stream);
-    await putCached(env.DB, key, ttl, value);
-    return value;
-  }
-  const { value } = await cached(env.DB, key, ttl, () => computeComparison(env, f, end, stream));
-  return value;
+  const force = opts.force === true;
+  return cachedWindow(env.DB, comparisonKey(f.id, end, stream), stream, force,
+    () => computeComparison(env, f, end, stream, force && stream === "late"));
 }
-async function computeComparison(env: Env, f: { id: string; lat: number; lon: number }, end: string, stream: Stream): Promise<Comparison> {
+async function computeComparison(env: Env, f: { id: string; lat: number; lon: number }, end: string, stream: Stream, refreshPoints: boolean): Promise<Comparison> {
   const start = shift(end, -13), dates = days(start, end);
-  const imerg = await retrieveSubset(env, f.lat, f.lon, start, end, stream);
+  const imerg = await retrieveSubset(env, f.lat, f.lon, start, end, stream, fetch, refreshPoints);
   const q = new URLSearchParams({ parameters: "PRECTOTCORR", community: "AG", latitude: String(f.lat), longitude: String(f.lon), start: start.replaceAll("-", ""), end: end.replaceAll("-", ""), format: "JSON", "time-standard": "LST" });
   const sourceUrl = `https://power.larc.nasa.gov/api/temporal/daily/point?${q}`;
   const response = await fetch(sourceUrl, { signal: AbortSignal.timeout(20000) });

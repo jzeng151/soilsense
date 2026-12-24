@@ -6,7 +6,7 @@ import { imergTtlSeconds } from "../src/worker/imerg/cache-policy";
 vi.mock("../src/worker/imerg/client", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/worker/imerg/client")>(),
   // Explicit synthetic fixture: only exercising cache retention, not NASA retrieval.
-  retrieveSubset: vi.fn(async (_env, _lat, _lon, start, end, stream) => ({ start, end, stream, observations: Array.from({ length: 14 }, () => ({ mm: 1 })) })),
+  retrieveSubset: vi.fn(async (_env, _lat, _lon, start, end, stream) => ({ start, end, stream, retrievedAt: new Date().toISOString(), observations: Array.from({ length: 14 }, () => ({ mm: 1 })) })),
 }));
 afterEach(() => { clearMemoryCache(); vi.restoreAllMocks(); vi.useRealTimers(); });
 it("retains Final comparisons across the old 30-day expiry in D1 while Late expires after one hour", async () => {

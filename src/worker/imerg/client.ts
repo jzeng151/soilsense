@@ -1,8 +1,8 @@
 // Bounded NASA GES DISC DAP4 point adapter; recorded live fixture under test/fixtures/imerg-live.
 import { dap4Constraint, parseDap4 } from "./dap4";
 import type { Env } from "../env";
-import { cached } from "../lib/cache";
-import { imergTtlSeconds } from "./cache-policy";
+import { cached, putCached } from "../lib/cache";
+import { cachedWindow, imergTtlSeconds } from "./cache-policy";
 
 export type Stream = "final" | "late";
 export const PRODUCTS = {
@@ -41,10 +41,35 @@ export interface Subset {
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 const pending = new Map<string, Promise<Subset>>();
 const metadataPending = new Map<string, Promise<string>>();
-async function metadata(env: Pick<Env, "DB" | "EARTHDATA_TOKEN">, base: string, stream: Stream, fetcher: Fetcher) {
-  const key = `imerg-dmr:V07:dap4-qa2:${base}`;
+type PointRows = Map<string, { value: string; expires_at: number }>;
+
+// A cold 14-day window needs 28 independent checkpoints. Read them in one statement,
+// not 28 miss probes, so the writes and any backoff fit under D1 Free's 50-statement limit.
+async function readPoints(db: D1Database | undefined, keys: string[]): Promise<PointRows> {
+  if (!db) return new Map();
+  const { results } = await db.prepare(`SELECT key, value, expires_at FROM cache WHERE key IN (${keys.map(() => "?").join(",")})`)
+    .bind(...keys).all<{ key: string; value: string; expires_at: number }>();
+  return new Map(results.map(row => [row.key, row]));
+}
+
+async function checkpoint<T>(db: D1Database | undefined, rows: PointRows, key: string, stream: Stream, load: () => Promise<T>) {
+  const ttl = imergTtlSeconds(stream);
+  const started = Date.now();
+  const row = rows.get(key);
+  if (row && row.expires_at > started) {
+    // Existing day values carry no timestamp. The original expiry also works for legacy rows.
+    return { value: JSON.parse(row.value) as T, retrievedAt: row.expires_at - ttl * 1000 };
+  }
+  // Memory-only hits lack their original expiry; do not assemble Late windows from them.
+  if (!db && stream === "final") return { value: (await cached(undefined, key, ttl, load)).value, retrievedAt: started };
+  const value = await load();
+  if (db) await putCached(db, key, ttl, value);
+  return { value, retrievedAt: started };
+}
+
+async function metadata(env: Pick<Env, "DB" | "EARTHDATA_TOKEN">, rows: PointRows, key: string, base: string, stream: Stream, fetcher: Fetcher) {
   if (metadataPending.has(key)) return metadataPending.get(key)!;
-  const run = cached(env.DB, key, imergTtlSeconds(stream), () => text(`${base}.dmr.xml`, env.EARTHDATA_TOKEN, fetcher)).then(r => r.value);
+  const run = checkpoint(env.DB, rows, key, stream, () => text(`${base}.dmr.xml`, env.EARTHDATA_TOKEN, fetcher)).then(r => r.value);
   metadataPending.set(key, run);
   try { return await run; } finally { metadataPending.delete(key); }
 }
@@ -137,18 +162,19 @@ export function parsePoint(ascii: string, das: string, date: string, grid: Retur
   if (mm !== null && (mm < 0 || mm > 2000)) throw new Error("Invalid precipitation range");
   return { date, mm, count, sourceUrl, revision };
 }
-export async function retrieveSubset(env: Pick<Env, "EARTHDATA_TOKEN" | "DB">, lat: number, lon: number, start: string, end: string, stream: Stream, fetcher: Fetcher = fetch): Promise<Subset> {
+export async function retrieveSubset(env: Pick<Env, "EARTHDATA_TOKEN" | "DB">, lat: number, lon: number, start: string, end: string, stream: Stream, fetcher: Fetcher = fetch, force = false): Promise<Subset> {
   const dates = days(start, end), grid = gridPoint(lat, lon), product = PRODUCTS[stream];
-    const key = `imerg:V07:dap4-qa2:${stream}:${grid.key}:${start}:${end}`;
-  if (pending.has(key)) return pending.get(key)!;
-  const run = cached(env.DB, key, imergTtlSeconds(stream), async () => {
+  // Legacy Late subsets do not record the age of reused points. Keep Final keys unchanged.
+  const key = `imerg:V07:${stream === "late" ? "dap4-qa3" : "dap4-qa2"}:${stream}:${grid.key}:${start}:${end}`;
+  const pendingKey = force ? `refresh:${key}` : key;
+  if (pending.has(pendingKey)) return pending.get(pendingKey)!;
+  const run = cachedWindow(env.DB, key, stream, force, async () => {
     if (!env.EARTHDATA_TOKEN) throw new Error("Optional IMERG unavailable: EARTHDATA_TOKEN is not configured");
     const q = new URLSearchParams({ short_name: product.shortName, version: "07", temporal: `${start}T00:00:00Z,${end}T23:59:59Z`, page_size: "20", sort_key: "start_date" });
     const cmr = JSON.parse(await text(`https://cmr.earthdata.nasa.gov/search/granules.json?${q}`, undefined, fetcher)) as { feed?: { entry?: { time_start?: string; time_end?: string; producer_granule_id?: string; updated?: string; links?: { href?: string; title?: string; inherited?: boolean }[] }[] } };
     const entries = cmr.feed?.entry;
     if (!Array.isArray(entries) || entries.length > 16) throw new Error("Unexpected CMR granule count");
-    const observations: Observation[] = [];
-    for (const date of dates) {
+    const points = dates.map(date => {
       const matches = entries.filter((e) => e.time_start?.slice(0, 10) === date);
       if (matches.length !== 1) throw new Error(`IMERG missing or ambiguous granule for ${date}`);
       const e = matches[0]!;
@@ -158,16 +184,24 @@ export async function retrieveSubset(env: Pick<Env, "EARTHDATA_TOKEN" | "DB">, l
       const base = legacyBase(link, product.shortName, date);
       const revision = e.producer_granule_id ?? decodeURIComponent(base.split("/").pop()!);
       const dayKey = `imerg-day:V07:dap4-qa2:${stream}:${grid.key}:${date}:${revision}`;
-      const { value: observation } = await cached(env.DB, dayKey, imergTtlSeconds(stream), async () => {
-        const dmr = await metadata(env, base, stream, fetcher);
+      return { date, base, revision, dayKey, dmrKey: `imerg-dmr:V07:dap4-qa2:${base}` };
+    });
+    // A revision can keep its granule name. Scheduled Late refresh must actually read the points.
+    const rows = await readPoints(env.DB, points.flatMap(p => force ? [p.dmrKey] : [p.dayKey, p.dmrKey]));
+    let oldest = Date.now();
+    const observations: Observation[] = [];
+    for (const { date, base, revision, dayKey, dmrKey } of points) {
+      const point = await checkpoint(env.DB, rows, dayKey, stream, async () => {
+        const dmr = await metadata(env, rows, dmrKey, base, stream, fetcher);
         const url = `${base}.dap?dap4.ce=${encodeURIComponent(dap4Constraint(dmr, grid))}`;
         const data = await bytes(url, env.EARTHDATA_TOKEN, fetcher);
         return parseDap4(data, date, grid, url, revision);
       });
-      observations.push(observation);
+      oldest = Math.min(oldest, point.retrievedAt);
+      observations.push(point.value);
     }
-    return { schema: "soilsense.imerg-point/v1", product, stream, grid, units: "mm/day", timeStandard: "UTC", start, end, observations, retrievedAt: new Date().toISOString(), attribution: ATTRIBUTION, source: `https://disc.gsfc.nasa.gov/datasets/${product.shortName}_07/summary` } satisfies Subset;
-  }).then(({ value }) => value);
-  pending.set(key, run);
-  try { return await run; } finally { pending.delete(key); }
+    return { schema: "soilsense.imerg-point/v1", product, stream, grid, units: "mm/day", timeStandard: "UTC", start, end, observations, retrievedAt: new Date(stream === "late" ? oldest : Date.now()).toISOString(), attribution: ATTRIBUTION, source: `https://disc.gsfc.nasa.gov/datasets/${product.shortName}_07/summary` } satisfies Subset;
+  });
+  pending.set(pendingKey, run);
+  try { return await run; } finally { pending.delete(pendingKey); }
 }

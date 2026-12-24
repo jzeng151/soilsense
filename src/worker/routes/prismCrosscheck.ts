@@ -6,8 +6,8 @@ import { dataStatus } from "../../engine/dataEvidence";
 import { getPrism } from "../data/prism";
 import { crosscheckMerge, getCrosscheckPower, getCrosscheckDaymet } from "../data/crosscheckWeather";
 import { getCrosscheckHourly } from "../data/crosscheckHourly";
-import { getCrosscheckImerg } from "../data/crosscheckImerg";
-import { days, retrieveSubset } from "../imerg/client";
+import { getCrosscheckImerg, warmCrosscheckImerg } from "../data/crosscheckImerg";
+import { days } from "../imerg/client";
 import { isInContiguousUS } from "../service";
 import type { AppEnv } from "./auth";
 export const prismCrosscheck = new Hono<AppEnv>();
@@ -18,12 +18,17 @@ prismCrosscheck.post("/imerg-warm", async c => {
   if (!c.env.DB) return c.json({ error: "D1 is required to warm IMERG evidence" }, 503);
   const latText = c.req.query("lat"), lonText = c.req.query("lon"), lat = Number(latText), lon = Number(lonText);
   const start = c.req.query("start") ?? "", end = c.req.query("end") ?? "";
+  let dates: string[];
   try {
-    days(start, end);
+    dates = days(start, end);
     if (!latText?.trim() || !lonText?.trim() || !isInContiguousUS(lat, lon) || start < "2001-01-01" || end.slice(0, 4) >= String(new Date().getUTCFullYear())) throw new Error("invalid");
   } catch { return c.json({ error: "US point and completed-year interval of 1-16 days since 2001 required" }, 400); }
-  try { return c.json(await retrieveSubset(c.env, lat, lon, start, end, "final")); }
-  catch { return c.json({ state: "unavailable", note: "IMERG access or subset validation failed. Check server-side Earthdata token and GES DISC permissions. No data substituted." }, 503); }
+  try {
+    const subset = await warmCrosscheckImerg(c.env.DB, c.env.EARTHDATA_TOKEN, lat, lon, dates);
+    return c.json(subset);
+  } catch {
+    return c.json({ state: "unavailable", note: "IMERG access, validation or D1 publication failed. No data substituted." }, 503);
+  }
 });
 prismCrosscheck.get("/", async c => {
   const latText = c.req.query("lat"), lonText = c.req.query("lon");
@@ -39,24 +44,25 @@ prismCrosscheck.get("/", async c => {
     finally { clearTimeout(timer); }
   };
   const previousDate = new Date(Date.parse(start) - 86400000).toISOString().slice(0, 10);
+  const utcDates = [previousDate, ...dates];
   const [prism, power, daymet, normals, hourly, imerg, powerUtc] = await Promise.all([
     safe(getPrism(c.env.DB, lat, lon, start, end)), safe(getCrosscheckPower(c.env.DB, lat, lon, start, end)),
     safe(getCrosscheckDaymet(c.env.DB, lat, lon, start, end)), safe(getPrism(c.env.DB, lat, lon, start, end, true)),
-    safe(getCrosscheckHourly(c.env.DB, lat, lon, start, end)), safe(getCrosscheckImerg(c.env.DB, lat, lon, [previousDate, ...dates])),
+    safe(getCrosscheckHourly(c.env.DB, lat, lon, start, end)), safe(getCrosscheckImerg(c.env.DB, lat, lon, utcDates)),
     safe(getCrosscheckPower(c.env.DB, lat, lon, previousDate, end, "UTC")),
   ]);
   const ps = prism ? { id: "PRISM", dayBoundary: "12:00 UTC ending", rows: prism.rows } : null;
   const merge = power && daymet ? crosscheckMerge(power, daymet) : null;
   const midnight = powerUtc;
   const prismTotalMm = prism && dates.every(d => { const v = prism.rows.find(r => r.date === d)?.rain; return typeof v === "number" && Number.isFinite(v) && v >= 0; }) ? prism.rows.filter(r => dates.includes(r.date)).reduce((sum, r) => sum + r.rain!, 0) : null;
-  const indicator = (name: string, source: { rows: WeatherEstimate[] } | null, rainOnly = false) => {
+  const indicator = (name: string, source: { rows: WeatherEstimate[] } | null, coverageDates = dates, rainOnly = false) => {
     const variables = rainOnly ? ["rain"] as const : ["rain", "tmin", "tmax"] as const;
-    const expected = dates.length * variables.length;
-    const valid = dates.reduce((sum, date) => sum + variables.filter(variable => { const v = source?.rows.find(r => r.date === date)?.[variable]; return typeof v === "number" && Number.isFinite(v); }).length, 0);
-    return { name, status: dataStatus({ available: !!source && (!rainOnly || valid > 0), complete: valid === expected, historical: true, cached: rainOnly, observedThrough: end }, new Date().toISOString()), valid, expected, reason: "Common data-status rules; coverage is distinct from interval comparability, independence and field applicability. Non-IMERG cache-hit origin not tracked; historical data are not current observations." };
+    const expected = coverageDates.length * variables.length;
+    const valid = coverageDates.reduce((sum, date) => sum + variables.filter(variable => { const v = source?.rows.find(r => r.date === date)?.[variable]; return typeof v === "number" && Number.isFinite(v); }).length, 0);
+    return { name, status: dataStatus({ available: valid > 0, complete: valid === expected, historical: true, cached: rainOnly, observedThrough: end }, new Date().toISOString()), valid, expected, reason: "Common data-status rules; coverage is distinct from interval comparability, independence and field applicability. Non-IMERG cache-hit origin not tracked; historical data are not current observations." };
   };
   return c.json({ start, end, requestedPoint: { lat, lon }, prism, power, daymet, merge, normals, hourly, imerg, powerUtc,
-    sourceIndicators: [indicator("PRISM", prism), indicator("POWER daily LST", power), indicator("Daymet", daymet), indicator("POWER hourly UTC", hourly), indicator("POWER daily UTC", powerUtc), indicator("IMERG Final V07", imerg, true)],
+    sourceIndicators: [indicator("PRISM", prism), indicator("POWER daily LST", power), indicator("Daymet", daymet), indicator("POWER hourly UTC", hourly), indicator("POWER daily UTC", powerUtc, utcDates), indicator("IMERG Final V07", imerg, utcDates, true)],
     diagnostics: ps ? [hourly, power, daymet, merge, imerg].filter(v => v !== null).map(s => ({ reference: "PRISM", against: s!.id, rows: compareWeather(ps, s!, dates) })) : [],
     imergNoonBounds: imerg ? { ...noonRainBounds(imerg.rows, start, end, prismTotalMm), prismTotalMm } : null,
     powerTemperatureBounds: powerUtc ? noonTemperatureBounds(powerUtc.rows, prism?.rows ?? null, start, end) : null,

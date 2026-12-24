@@ -53,12 +53,12 @@ describe("cached IMERG leg", () => {
       const db = { prepare: vi.fn(() => ({ bind })) } as unknown as D1Database;
       const r = await getCrosscheckImerg(db, 38, -101.25, ["2023-05-01"]);
       expect(r.rows[0]!.rain).toBeNull(); expect(fetch).not.toHaveBeenCalled();
-      expect(bind.mock.calls[0]).toEqual([expect.stringContaining("imerg-day:V07:dap4-qa2:final:1280_787:2023-05-01:"), expect.any(Number)]);
+      expect(bind.mock.calls[0]).toEqual(["imerg-day:V07:dap4-qa2:final:1280_787:2023-05-01:", "imerg-day:V07:dap4-qa2:final:1280_787:2023-05-01;", expect.any(Number)]);
     } finally { vi.unstubAllGlobals(); }
   });
   it("reads next's adapter cache and rejects invalid counts without converting them to rain", async () => {
     const observation = { date: "2023-05-01", mm: 0, count: 48, sourceUrl: "https://gpm1.gesdisc.eosdis.nasa.gov/opendap/GPM_L3/GPM_3IMERGDF.07/2023/05/native.dap", revision: "native" };
-    const first = vi.fn(async () => ({ value: JSON.stringify(observation) }));
+    const first = vi.fn(async () => ({ key: "imerg-day:V07:dap4-qa2:final:1280_787:2023-05-01:native", value: JSON.stringify(observation) }));
     const db = { prepare: () => ({ bind: () => ({ first }) }) } as unknown as D1Database;
     expect((await getCrosscheckImerg(db, 38, -101.25, ["2023-05-01"])).rows[0]!.rain).toBe(0);
     observation.count = 47;

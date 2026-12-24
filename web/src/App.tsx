@@ -4,7 +4,7 @@ import { fieldPlanHistory, fieldPlanRequest, cdlToCropId, numberFields } from '.
 import { FIELD_NAME_PREFIX } from './components/fieldLabels';
 import { FieldPlanHistory } from './components/FieldPlanHistory';
 import "./i18n.css";
-import { factText } from "./i18n-facts";
+import { reasonText } from "./i18n-facts";
 import { useI18n, translate, translateKnown, cropName } from "./i18n";
 import type { Language, TranslationKey } from "./i18n";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -92,17 +92,6 @@ function guessThisYear(field: FieldResponse | null): CropId | "" {
   if (last === "corn") return "soybean";
   if (last === "soybean") return "corn";
   return last ?? "";
-}
-
-/** Strip statistics jargon so reasons read as plain sentences. */
-function plain(text: string): string {
-  return text
-    .replace(/\s*\([^)]*\bp\s*[=<]\s*[\d.]+[^)]*\)/g, "")
-    .replace(/,?\s*and that change is statistically real/gi, "")
-    .replace(/no statistically clear change/gi, "no clear change")
-    .replace(/Growing degree days \(May–Sep\)/g, "Growing-season warmth (May–Sep)")
-    .replace(/°F·days/g, "heat units")
-    .replace(/\s+\./g, ".");
 }
 
 /**
@@ -785,7 +774,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
                   <h2 className="jr-h2">{t("Why we suggest this")}</h2>
                   <ul className="reasons">
                     {topReasons(plan.facts).map((f) => (
-                      <li key={f.id + f.text}>{factText(plain(f.text), language)}</li>
+                      <li key={f.id + f.text}>{reasonText(f, language, plan)}</li>
                     ))}
                   </ul>
                 </div>
@@ -822,7 +811,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
                 {(plan.request.soilTest || plan.request.yieldRecords?.length) && <div className="jr-card">
                   <h2 className="jr-h2">{t("Your measurements in this plan")}</h2>
                   {plan.request.soilTest && <SoilComparison soil={plan.soil} test={plan.request.soilTest} />}
-                  <ul className="reasons">{plan.facts.filter((f) => f.id.startsWith("farmer-")).map((f) => <li key={f.id}>{factText(f.text, language)}</li>)}</ul>
+                  <ul className="reasons">{plan.facts.filter((f) => f.id.startsWith("farmer-")).map((f) => <li key={f.id}>{reasonText(f, language, plan)}</li>)}</ul>
                 </div>}
                 <DataEvidence plan={plan} />
 
@@ -885,7 +874,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
                   <summary>{t("All the reasons")} ({plan.facts.length})</summary>
                   <ul className="reasons">
                     {plan.facts.map((f) => (
-                      <li key={f.id + f.text}>{factText(plain(f.text), language)}</li>
+                      <li key={f.id + f.text}>{reasonText(f, language, plan)}</li>
                     ))}
                   </ul>
                 </details>

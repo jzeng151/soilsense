@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FieldResponse, PlanResponse } from "../../src/shared/types";
+import { buildPlan } from "../../src/engine/plan";
+import { parsePower } from "../../src/engine/climate";
 import { App } from "./App";
 import { LanguageProvider, LANGUAGE_STORAGE_KEY } from "./i18n";
 import { fetchField, fetchPlan } from "./api";
@@ -45,6 +48,79 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
 describe("main flow language", () => {
+  it.each(["EN", "ES", "한국어"])("renders Finney reasons starting in %s and follows the active language and crop", async start => {
+    const captured = JSON.parse(readFileSync("test/fixtures/plan-finney-inputs.json", "utf8"));
+    const climate = parsePower(JSON.parse(readFileSync("test/fixtures/power-finney-county-ks.json", "utf8")));
+    const cropHistory = { available: false, years: [], source: "Test: no CDL history" };
+    vi.mocked(fetchField).mockResolvedValue({ ...field, soil: captured.soil, cropHistory });
+    let result!: PlanResponse;
+    vi.mocked(fetchPlan).mockImplementation(async request => {
+      result = buildPlan({ ...captured, climate, cropHistory, now: new Date(captured.now), request });
+      return result;
+    });
+    await click(start);
+    await click("Kansas");
+    await click(start === "EN" ? "Yes, this is my field →" : start === "ES" ? "Sí, esta es mi parcela →" : "네, 제 포장입니다 →");
+    await click(start === "EN" ? "Oats" : start === "ES" ? "Avena" : "귀리");
+    await click(start === "EN" ? "Show my plan →" : start === "ES" ? "Ver mi plan →" : "내 계획 보기 →");
+    const reasons = (selector: string) => [...container.querySelectorAll(selector)].map(li => li.textContent);
+    const check = (lang: string, crop: string) => {
+      const top = reasons(".jr-card > .reasons > li");
+      const all = reasons("details.jr-more > .reasons > li");
+      expect(result.request.language).toBe(lang);
+      expect(container.querySelector(".jr-card > .reasons")?.previousElementSibling?.textContent).toBe(
+        lang === "en" ? "Why we suggest this" : lang === "es" ? "Por qué lo recomendamos" : "이 계획을 제안하는 이유");
+      expect(top).toHaveLength(3);
+      expect(all).toHaveLength(result.facts.length);
+      for (const text of top) expect(all).toContain(text);
+      expect(top.join(" ")).toContain(crop);
+      expect(top.join(" ")).toContain("NASA");
+      expect(top.join(" ")).toContain("lb/acre");
+      expect(all.join(" ")).toContain("Richfield silt loam, 0 to 1 percent slopes");
+      if (lang === "en") {
+        expect(top[0]).toBe("Growing-season warmth (May–Sep) is rising: +67.7 heat units per decade since 1991.");
+        expect(top.join(" ")).toContain("Compared with continuing the current pattern");
+        expect(all.join(" ")).not.toContain("p = ");
+      } else {
+        expect(top[0]).toContain(lang === "es" ? "Grados-día de crecimiento" : "생육적산온도");
+        expect(top[0]).toContain("+67.7 °F·days");
+        expect(top[1]).toContain(lang === "es" ? "con riego" : "관개");
+        if (result.request.recentCrops?.at(-1) === "oats") {
+          expect(top[2]).toContain(`${crop} → ${crop} → ${crop}`);
+          expect(top[2]).toContain("+$297/acre");
+          expect(top[2]).toContain(lang === "es" ? "60 lb/acre menos" : "60 lb/acre 감소");
+        } else {
+          // With corn alone the engine assumes the common soybean/corn alternation.
+          expect(top[2]).toContain(lang === "es" ? "Soja → Maíz → Soja" : "대두 → 옥수수 → 대두");
+          expect(top[2]).toContain("−$7/acre");
+        }
+        expect(all.join(" ")).toContain(lang === "es" ? "sin cambios claros" : "뚜렷한 변화 없음");
+        expect(all.join(" ")).toContain(lang === "es" ? "agrónomo" : "농학 전문가");
+        expect(all.join(" ")).not.toMatch(/is (rising|falling)|no clear change|Replaying|Compared with|Ask your agronomist|Recent crops|Soil:|Winter cover crops|\d days\b/);
+        for (const [i, fact] of result.facts.entries()) expect(all[i], fact.id).not.toBe(fact.text);
+      }
+      expect(result.facts.some(f => f.text.startsWith("Replaying "))).toBe(true);
+    };
+    if (start === "한국어") return check("ko", "귀리");
+    if (start === "EN") {
+      check("en", "Oats");
+      await click("ES");
+    }
+    check("es", "Avena");
+    if (start === "ES") return;
+    await click("한국어");
+    check("ko", "귀리");
+    await click("변경");
+    await click("옥수수");
+    await click("내 계획 보기 →");
+    check("ko", "옥수수");
+    expect(reasons("details.jr-more > .reasons > li").join(" ")).toContain("최근 재배 작물(보고된 내용): 옥수수.");
+    await click("ES");
+    check("es", "Maíz");
+    await click("EN");
+    check("en", "Corn");
+  });
+
   it("sends browser-stored measurements for this field with the plan", async () => {
     localStorage.setItem("soilsense:measurements:v1:38.1095,-100.706", JSON.stringify({ ph: "5.8", organicMatterPct: "", awc: "", texture: "", rows: [{ crop: "corn", year: "2025", value: "70" }] }));
     await click("Kansas");

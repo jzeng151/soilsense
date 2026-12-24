@@ -1,4 +1,5 @@
 import { cropText, rotationText, useI18n } from "../i18n";
+import { lossCauseText } from "../i18n-facts";
 import type { TranslationKey } from "../i18n";
 // The three "what if" pieces of the results page:
 //   - BadYears: how often the current crops vs. the plan would be badly stressed (out of 10 years)
@@ -184,7 +185,7 @@ export function DroughtReplay({ replays }: { replays: Replay[] }) {
               (USDA).
             </span>
           )}
-          {r.insurance.length > 0 && <span>{" "}{tx("Crop insurance paid out mostly for")}{" "}{[...new Set(r.insurance.map((c) => c.cause))].map(localize).join(tx(" and "))} (USDA RMA).</span>}
+          {r.insurance.length > 0 && <span>{" "}{tx("Crop insurance paid out mostly for")}{" "}{[...new Set(r.insurance.map((c) => c.cause))].map(cause => lossCauseText(cause, language)).join(tx(" and "))} (USDA RMA).</span>}
         </div>
       )}
       <p className="wi-note">{tx("History replay, not a forecast: estimated yields for that year's real weather on this soil, at today's prices and typical costs. Real results on one field can differ.")}</p>

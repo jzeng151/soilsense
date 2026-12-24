@@ -6,15 +6,23 @@ interface Comparison {
   note: string;
   imerg: { source: string; retrievedAt: string; attribution: string; product: { shortName: string; version: string; stream: string; latency: string } };
 }
-export function ImergNote({ field, end }: { field: string; end: string | null }) {
+// Each successful dashboard poll supplies a new snapshot, even if the run ID and end day
+// are unchanged. The parent keys by field and day, so a changed window starts empty.
+export function ImergNote({ field, end, snapshot }: { field: string; end: string | null; snapshot: object }) {
   const [data, setData] = useState<Comparison | { state: "unavailable"; note: string } | null>(null);
   useEffect(() => {
-    const abort = new AbortController(); setData(null);
-    if (end) void fetch(`/api/imerg/comparison/${encodeURIComponent(field)}?stream=late&end=${encodeURIComponent(end)}`, { signal: abort.signal })
-      .then((r) => { if (!r.ok) throw new Error("unavailable"); return r.json(); }).then(setData)
+    if (!end) return;
+    const abort = new AbortController();
+    void fetch(`/api/imerg/comparison/${encodeURIComponent(field)}?stream=late&end=${encodeURIComponent(end)}`, { signal: abort.signal })
+      .then((r) => { if (!r.ok) throw new Error("unavailable"); return r.json(); })
+      .then((value) => {
+        if (abort.signal.aborted) return;
+        if (value?.state !== "unavailable" && (value?.state !== "available" || value.end !== end)) throw new Error("Wrong comparison window");
+        setData(value);
+      })
       .catch(() => { if (!abort.signal.aborted) setData({ state: "unavailable", note: "Optional IMERG evidence unavailable; POWER and Field Watch are unchanged." }); });
     return () => abort.abort();
-  }, [field, end]);
+  }, [field, end, snapshot]);
   if (!end) return <p className="fw-meta">IMERG comparison unavailable until Field Watch has a data-through day.</p>;
   if (!data || data.state === "unavailable") return <p className="fw-meta">{data?.note ?? "Loading optional IMERG comparison…"}</p>;
   const mm = (v: number | null) => v === null ? "missing (incomplete coverage)" : `${v.toFixed(1)} mm`;

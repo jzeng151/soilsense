@@ -70,9 +70,8 @@
   "vars": {
     "AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
     "TWILIO_VALIDATE": "true",
-    "HISTORY_START_YEAR": "1991",
-    // Public CSB field outlines for the four demo areas (docs/FIELDS.md); "off" or unset disables them.
-    "FIELDS_ENABLED": "on"
+    "HISTORY_START_YEAR": "1991"
+    // FIELDS_ENABLED is deliberately unset. Opt-in also enables registration and monitoring (docs/FIELDS.md).
   }
   // Secrets (set with `npx wrangler secret put NAME`, or .dev.vars locally):
   //   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER (optional),

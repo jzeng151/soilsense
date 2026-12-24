@@ -14,6 +14,18 @@ describe("Korean web and planner language", () => {
     expect(watchText("Watch: rain below normal (0.10 in in 14 days)", "ko")).toMatch(/[가-힣]/);
     expect(watchText("Watch: rain below normal (0.10 in in 14 days)", "ko")).toContain("0.10");
   });
+  it("localizes Explore navigation, map controls and location recovery in Korean", () => {
+    for (const label of [
+      "Explore", "Demo farms", "Back to globe", "Explore location", "Change location", "US ZIP code",
+      "Use my location", "Cancel", "ZIP lookup unavailable. Please try again.", "Layers", "Satellite map",
+      "Zoom in", "Zoom out", "Stop globe rotation", "Start globe rotation", "USDA field outlines",
+      "ZIP outline", "Select a field", "Selected field", "Open Sprout", "Close assistant",
+    ] as const) {
+      expect(translate("ko", label), label).toMatch(/[가-힣]/);
+    }
+    expect(translate("en", "Explore")).toBe("Explore");
+    expect(translate("es", "Layers")).toBe("Capas");
+  });
   it("uses a validated preference and Korean locale", () => {
     expect(parseLanguage("ko")).toBe("ko");
     expect(parseLanguage("arbitrary prompt text")).toBe("en");

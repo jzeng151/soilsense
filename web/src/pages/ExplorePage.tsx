@@ -4,10 +4,11 @@ import { ExploreRail } from "../components/explore/ExploreRail";
 import { ExploreMap } from "../components/explore/ExploreMap";
 import {
   locationFromHash,
+  zipLocationHash,
   type ExploreLocation,
 } from "../components/explore/location";
 import { LogoMark } from "../components/Logo";
-import { useI18n } from "../i18n";
+import { useI18n, type TranslationKey } from "../i18n";
 import type { FieldBoundary } from "../../../src/shared/fields";
 import { App } from "../App";
 import { MyFieldsPanel } from "../components/MyFieldsPanel";
@@ -24,13 +25,17 @@ const Assistant = lazy(() =>
 );
 export function ExplorePage({ active = true }: { active?: boolean } = {}) {
   const { t } = useI18n();
-  const [location, setLocation] = useState<ExploreLocation | null>(() =>
-    locationFromHash(window.location.hash),
-  );
+  // Locale changes update the display, not the point, map or chat identity.
+  // A place name from a ZIP or shared link is never a translation key.
+  const [{ location, device }, setSelection] = useState(() => ({
+    location: locationFromHash(window.location.hash), device: false,
+  }));
+  const locationLabel = device ? t("Your location") : location?.label;
   const [zip, setZip] = useState(""),
     [editing, setEditing] = useState(false),
     [busy, setBusy] = useState(false),
-    [message, setMessage] = useState("");
+    [messageKey, setMessage] = useState<TranslationKey | "">("");
+  const message = messageKey && t(messageKey);
   const [rotating, setRotating] = useState(true),
     [layers, setLayers] = useState(false),
     [imagery, setImagery] = useState<"usgs" | "modis">("usgs");
@@ -57,16 +62,32 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
   const map = useRef<GLMap | null>(null),
     zipInput = useRef<HTMLInputElement>(null),
     lookup = useRef(0);
+  const invalidateLookup = useCallback(() => {
+    ++lookup.current;
+    setBusy(false);
+    setMessage("");
+  }, []);
+  const cancelLookup = useCallback(() => {
+    invalidateLookup();
+    setEditing(false);
+  }, [invalidateLookup]);
   useEffect(() => {
     const f = () => {
+      cancelLookup();
       if (!window.location.hash.startsWith("#/explore")) return;
       const p = locationFromHash(window.location.hash);
       // A bare Explore navigation returns to the existing field, not a blank globe.
-      if (p) setLocation(previous => previous?.lat === p.lat && previous?.lon === p.lon ? previous : p);
+      if (p) setSelection(previous => {
+        const point = previous.location;
+        return !previous.device && point?.lat === p.lat && point.lon === p.lon && point.zip === p.zip && point.label === p.label
+          ? previous : { location: p, device: false };
+      });
+      else if (window.location.hash === "#/explore" && location?.zip)
+        window.history.replaceState(window.history.state, "", zipLocationHash(location));
     };
     window.addEventListener("hashchange", f);
-    return () => window.removeEventListener("hashchange", f);
-  }, []);
+    return () => { ++lookup.current; window.removeEventListener("hashchange", f); };
+  }, [cancelLookup, location]);
   useEffect(() => {
     if (editing) zipInput.current?.focus();
   }, [editing]);
@@ -120,8 +141,10 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
     return () => { dialog.close(); locationTrigger.current?.focus(); };
   }, [editing]);
   const chooseLocation = useCallback(() => { setEditing(true); }, []);
-  function choose(p: ExploreLocation) {
-    setLocation(p);
+  function choose(p: ExploreLocation, device = false) {
+    if (!window.location.hash.startsWith("#/explore")) return;
+    window.history.replaceState(window.history.state, "", zipLocationHash(p));
+    setSelection({ location: p, device });
     setEditing(false);
     setRotating(false);
     setMessage("");
@@ -130,7 +153,7 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!/^\d{5}$/.test(zip)) {
-      setMessage(t("Enter a five-digit US ZIP code."));
+      setMessage("Enter a five-digit US ZIP code.");
       zipInput.current?.focus();
       return;
     }
@@ -149,35 +172,39 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
           zip: p.zip,
         });
     } catch {
-      if (request === lookup.current)
-        setMessage(t("ZIP lookup unavailable. Please try again."));
+      if (request === lookup.current) {
+        setMessage("ZIP lookup unavailable. Please try again.");
+        zipInput.current?.focus();
+      }
     } finally {
       if (request === lookup.current) setBusy(false);
     }
   }
   function locate() {
-    ++lookup.current;
+    const request = ++lookup.current;
     setBusy(false);
-    setMessage(t("Finding your location…"));
+    setMessage("Finding your location…");
     if (!navigator.geolocation) {
-      setMessage(t("Location unavailable. Enter a ZIP code instead."));
+      setMessage("Location unavailable. Enter a ZIP code instead.");
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      (p) =>
+      (p) => {
+        if (request !== lookup.current) return;
         choose({
-          label: t("Your location"),
+          label: "Your location",
           lat: p.coords.latitude,
           lon: p.coords.longitude,
-        }),
-      (e) =>
+        }, true);
+      },
+      (e) => {
+        if (request !== lookup.current) return;
         setMessage(
-          t(
-            e.code === 1
-              ? "Location permission denied. Enter a ZIP code instead."
-              : "Location unavailable. Enter a ZIP code instead.",
-          ),
-        ),
+          e.code === 1
+            ? "Location permission denied. Enter a ZIP code instead."
+            : "Location unavailable. Enter a ZIP code instead.",
+        );
+      },
       { timeout: 12000, maximumAge: 60000 },
     );
   }
@@ -188,13 +215,17 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
         <input
           ref={zipInput}
           id="explore-zip"
+          aria-describedby={location && message ? "explore-location-status" : undefined}
           inputMode="numeric"
           autoComplete="postal-code"
           maxLength={5}
           pattern="[0-9]{5}"
           required
           value={zip}
-          onChange={(e) => setZip(e.target.value)}
+          onChange={(e) => {
+            invalidateLookup();
+            setZip(e.target.value);
+          }}
           placeholder="50010"
         />
         <button
@@ -205,6 +236,9 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
           {busy ? "…" : "→"}
         </button>
       </div>
+      {location && (
+        <div id="explore-location-status" role="status">{message}</div>
+      )}
       <button className="explore-locate-text" type="button" onClick={locate}>
         {t("Use my location")} <span aria-hidden="true">↗</span>
       </button>
@@ -229,11 +263,12 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
           showBoundary={showBoundary}
           rotating={rotating}
           onInteract={() => setRotating(false)}
-          onSelect={(f) =>
+          onSelect={(f) => {
+            invalidateLookup();
             setSelected((v) =>
               v.includes(f.id) ? v.filter((id) => id !== f.id) : [...v, f.id],
-            )
-          }
+            );
+          }}
           onReady={(m) => {
             map.current = m;
           }}
@@ -241,7 +276,7 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
           label={t(location ? "Satellite map" : "NASA globe")}
         />
         {/* One h1 per view (WCAG 1.3.1/2.4.6): the visible intro heading disappears once a place is chosen. */}
-        {location && <h1 className="sr-only">{t("Explore")}: {location.label}</h1>}
+        {location && <h1 className="sr-only">{t("Explore")}: {locationLabel}</h1>}
         {!location && (
           <div className="explore-intro">
             <span>SOIL SENSE / {t("Explore")}</span>
@@ -253,7 +288,7 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
             ref={location ? locationDialog : undefined}
             className={`explore-location-card theme-canopy ${location ? "explore-location-dialog" : ""}`}
             aria-label={t("Change location")}
-            onCancel={event => { event.preventDefault(); setEditing(false); }}
+            onCancel={event => { event.preventDefault(); cancelLookup(); }}
             onKeyDown={event => {
               if (!location || event.key !== "Tab") return;
               const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled), select:not(:disabled), a[href], textarea:not(:disabled)')].filter(el => el.getClientRects().length > 0);
@@ -273,7 +308,7 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
             </p>
             {zipForm}
             {location && (
-              <button type="button" onClick={() => setEditing(false)}>
+              <button type="button" onClick={cancelLookup}>
                 {t("Cancel")}
               </button>
             )}
@@ -287,7 +322,7 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
             aria-expanded={editing}
             onClick={() => setEditing((v) => !v)}
           >
-            ⌖ {location.label} <span aria-hidden="true">⌄</span>
+            ⌖ {locationLabel} <span aria-hidden="true">⌄</span>
           </button>
         )}
         <div className="explore-map-controls theme-canopy">
@@ -325,7 +360,7 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
             </button>
           )}
         </div>
-        {(message || mapFailed) && (
+        {!editing && (message || mapFailed) && (
           <p role="status" className="explore-status">
             {message ||
               t(
@@ -395,9 +430,10 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
                   {t("Select a field")}
                   <select
                     value={selected[0] ?? ""}
-                    onChange={(e) =>
-                      setSelected(e.target.value ? [e.target.value] : [])
-                    }
+                    onChange={(e) => {
+                      invalidateLookup();
+                      setSelected(e.target.value ? [e.target.value] : []);
+                    }}
                   >
                     <option value="">—</option>
                     {fields.map((f) => (
@@ -437,7 +473,10 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
           </div>
           <div className="workspace-planner" hidden={workspaceTab !== "plan"}>
             {selected.length > 1 && <label className="workspace-plan-notice">{t("Field to plan")}
-              <select value={activeField?.id ?? ""} onChange={e => setPlanningFieldId(e.target.value)}>
+              <select value={activeField?.id ?? ""} onChange={e => {
+                invalidateLookup();
+                setPlanningFieldId(e.target.value);
+              }}>
                 <option value="">{t("Choose one selected field")}</option>
                 {fields.filter(f => selected.includes(f.id)).map(f => <option key={f.id} value={f.id}>{f.name || f.id}</option>)}
               </select>
@@ -449,6 +488,7 @@ export function ExplorePage({ active = true }: { active?: boolean } = {}) {
             {!sharedPlan && <p role="status" className="workspace-plan-notice">{t("Build a rotation in Rotation options first. Sprout will use that exact plan and your settings.")}</p>}
             <Suspense fallback={<p>{t("Sprout loading…")}</p>}>
               <Assistant key={`${sessionKey}:${sharedPlan && !needsPlanningField ? JSON.stringify([sharedPlan.generatedAt, sharedPlan.request]) : "unplanned"}`} sharedPlan={needsPlanningField ? null : sharedPlan}
+                displayLabel={activeField?.name || locationLabel}
                 context={{ ...location, ...(target ?? {}), label: activeField?.name || location.label, selectedFieldIds: activeField ? [activeField.id] : [] }}
               />
             </Suspense>

@@ -1,6 +1,5 @@
 /* ================= App shell + navigation rail ================= */
-/* The rail (components/explore/rail.css) is fixed at the left edge on every page. Page content starts after its collapsed
-   width; hovering or focusing the rail expands it over the content, exactly as on Explore. */
+/* The toggle changes the width reserved for the rail; on phones the drawer overlays the content. */
 .shell { min-height: 100vh; padding-left: var(--rail-w); }
 .shell-main { min-width: 0; position: relative; }
 
@@ -10,7 +9,7 @@
   height: 100vh; height: 100dvh; display: flex; flex-direction: column; background: var(--sc-bg); color: var(--sc-ink); overflow: hidden;
 }
 .scout svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.sc-top { flex-shrink: 0; display: flex; align-items: center; gap: 0.6rem; padding: 0.8rem 1.2rem; }
+.sc-top { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0.8rem 1.2rem; }
 .sc-title { display: inline-flex; align-items: center; gap: 0.5rem; font-family: var(--font-display); font-weight: 700; font-size: 1.2rem; color: var(--color-heading); }
 .sc-warn { font-size: 0.75rem; color: var(--color-warning); border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent); border-radius: 999px; padding: 0.1rem 0.55rem; }
 /* Chat history (components/ChatHistory.tsx): Recent chats list + New chat, at the right of Sprout's header. */

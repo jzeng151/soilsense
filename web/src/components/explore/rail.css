@@ -121,6 +121,7 @@
 .explore-rail-bottom {
   margin-top: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 /* Small "AI" tag beside the Sprout label (visible with the label). */
@@ -172,7 +173,7 @@
     box-shadow: var(--shadow-lg);
   }
   .explore-rail {
-    padding: 14px 6px;
+    padding: 14px 5px;
     gap: 6px;
   }
   .explore-rail .explore-brand {
@@ -184,7 +185,7 @@
   }
   .explore-rail a,
   .explore-rail button {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 9px;
   }
   .explore-rail svg {

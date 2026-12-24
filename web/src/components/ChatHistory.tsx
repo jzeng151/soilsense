@@ -14,7 +14,7 @@ export function ChatHistory() {
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.defaultPrevented || event.key !== "Escape") return;
       event.preventDefault();
       setOpen(false);
       toggle.current?.focus();

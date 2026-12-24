@@ -22,7 +22,7 @@ type WorkspaceRoute = Route | "admin/docs";
 /** Which rail link is highlighted on each Shell route (Explore and Demo render their own rail). */
 const RAIL_CURRENT: Record<WorkspaceRoute, RailHref | null> = {
   planner: "#/field-watch", scout: "#/scout", live: "#/live", sources: "#/sources", "how-it-works": "#/how-it-works",
-  settings: "#/settings", signin: null, explore: "#/explore", demo: "#/demo", "admin/docs": null,
+  settings: "#/settings", signin: "#/signin", explore: "#/explore", demo: "#/demo", "admin/docs": null,
 };
 const routeFromHash = (): WorkspaceRoute => {
   const h = window.location.hash;
@@ -73,6 +73,17 @@ export function Shell() {
   );
 }
 
+function skipNavigation() {
+  const content = document.getElementById("content");
+  if (!content) return;
+  content.focus();
+  // Explore and Demo put the rail *inside* main. Skip those stops for the next Tab too,
+  // without hiding the icons or disabling pointer interaction.
+  const stops = content.querySelectorAll<HTMLElement>(".explore-rail :is(a, button):not([tabindex])");
+  stops.forEach(el => { el.tabIndex = -1; });
+  content.addEventListener("blur", () => stops.forEach(el => el.removeAttribute("tabindex")), { once: true });
+}
+
 function Workspace({ user, onSignedIn, onSignOut }: { user: User | null; onSignedIn: (u: User) => void; onSignOut: () => void }) {
   const { t: tx } = useI18n();
   const [route, setRoute] = useState<WorkspaceRoute>(routeFromHash);
@@ -111,16 +122,15 @@ function Workspace({ user, onSignedIn, onSignOut }: { user: User | null; onSigne
 
   return (
     <NavAccountContext.Provider value={account}>
+    <a className="skip-link" href="#content" onClick={(e) => { e.preventDefault(); skipNavigation(); }}>
+      {tx("Skip to main content")}
+    </a>
     {/* Keep the selected field, exact plan and active tab when opening full chat. */}
     {(exploreVisited || route === "explore") && <div hidden={route !== "explore"}>
       <Suspense fallback={<main aria-busy="true">Soil Sense…</main>}><ExplorePage active={route === "explore"} /></Suspense>
     </div>}
     {route === "demo" ? <Suspense fallback={<main aria-busy="true">Soil Sense…</main>}><DemoFarmsPage /></Suspense> : route === "explore" ? null : (
     <div className={`shell route-${route}`}>
-      {/* WCAG 2.4.1: let keyboard and screen-reader users jump past the navigation rail. */}
-      <a className="skip-link" href="#content" onClick={(e) => { e.preventDefault(); document.getElementById("content")?.focus(); }}>
-        {tx("Skip to main content")}
-      </a>
       {/* One navigation for every page: the same rail as Explore and Demo, solid because no map sits behind it. */}
       <ExploreRail solid current={RAIL_CURRENT[route]} />
       <div className="shell-main" id="content" tabIndex={-1}>

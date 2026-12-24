@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { howItWorksCopy, useI18n } from "../../i18n";
 import type { User } from "../../auth";
 import { LogoMark } from "../Logo";
@@ -16,13 +16,14 @@ const LINKS = [
   { href: "#/how-it-works", kind: "how-it-works", label: "How it works" },
   { href: "#/settings", kind: "settings", label: "Settings" },
 ] as const satisfies readonly { href: string; kind: NavIconKind; label: string }[];
-export type RailHref = (typeof LINKS)[number]["href"];
+export type RailHref = (typeof LINKS)[number]["href"] | "#/signin";
 
 /** Signed-in team member (null = public visitor), provided once by the Shell so every rail shows the same account. */
 export const NavAccountContext = createContext<{ user: User | null; onSignOut: () => void }>({ user: null, onSignOut: () => {} });
 
 export const RAIL_STORAGE_KEY = "soilsense:nav-rail:v1";
-const isPhone = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 700px)").matches;
+const PHONE = "(max-width: 700px)";
+const isPhone = () => typeof window !== "undefined" && window.matchMedia?.(PHONE).matches;
 /** Open by default on larger screens (remembered per browser); phones always start minimized. */
 function initialOpen(): boolean {
   if (isPhone()) return false;
@@ -35,7 +36,7 @@ export const NavRailContext = createContext<{ open: boolean; setOpen: (open: boo
 
 export function NavRailProvider({ children }: { children: ReactNode }) {
   const [open, setOpenState] = useState(initialOpen);
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.rail = open ? "open" : "closed";
   }, [open]);
   const setOpen = useCallback((next: boolean) => {
@@ -44,11 +45,12 @@ export function NavRailProvider({ children }: { children: ReactNode }) {
     if (!isPhone()) try { localStorage.setItem(RAIL_STORAGE_KEY, next ? "open" : "closed"); } catch { /* storage unavailable */ }
   }, []);
   useEffect(() => {
-    if (!open || !isPhone()) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpenState(false); };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open]);
+    const breakpoint = window.matchMedia?.(PHONE);
+    // Never carry the wide rail onto a phone as an unsolicited modal drawer, or vice versa.
+    const reset = () => setOpenState(initialOpen());
+    breakpoint?.addEventListener("change", reset);
+    return () => breakpoint?.removeEventListener("change", reset);
+  }, []);
   const value = useMemo(() => ({ open, setOpen }), [open, setOpen]);
   return <NavRailContext.Provider value={value}>{children}</NavRailContext.Provider>;
 }
@@ -64,18 +66,56 @@ export function ExploreRail({ onLayers, solid = false, current }: { onLayers?: (
   const { open, setOpen } = useContext(NavRailContext);
   const here = current !== undefined ? current : typeof window === "undefined" ? "" : window.location.hash.split("?")[0];
   const next = LANGUAGES[(LANGUAGES.indexOf(language) + 1) % LANGUAGES.length]!;
-  const closeDrawer = () => { if (isPhone()) setOpen(false); };
+  const toggle = useRef<HTMLButtonElement>(null);
+  const closeDrawer = () => {
+    if (!open || !isPhone()) return;
+    setOpen(false);
+    toggle.current?.focus();
+  };
+  // Back, a hash change or an account remount can replace the focused rail without a link click.
+  // Check on reveal too: Explore stays mounted while hidden and must not dismiss another rail's drawer.
+  useLayoutEffect(() => {
+    if (!open || !isPhone()) return;
+    const rail = toggle.current?.closest("nav");
+    if (rail && !rail.closest("[hidden]") && !rail.contains(document.activeElement)) closeDrawer();
+  });
+  // Handle keys on this rail only: Explore can stay mounted behind another route.
+  function onDrawerKey(event: KeyboardEvent<HTMLElement>) {
+    if (!open || !isPhone()) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeDrawer();
+    } else if (event.key === "Tab") {
+      const controls = event.currentTarget.querySelectorAll<HTMLElement>("a[href], button:enabled");
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.target === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
+  }
   const tip = (text: string) => (open ? undefined : text);
   const toggleLabel = open ? t("Minimize menu") : t("Expand menu");
   return (
     <>
-      {open && <div className="rail-scrim" aria-hidden="true" onClick={() => setOpen(false)} />}
-      <nav className={`explore-rail theme-canopy${solid ? " rail-solid" : ""}${open ? " is-open" : ""}`} aria-label={t("Main navigation")}>
+      {open && <div className="rail-scrim" aria-hidden="true" onClick={closeDrawer} />}
+      <nav
+        className={`explore-rail theme-canopy${solid ? " rail-solid" : ""}${open ? " is-open" : ""}`}
+        aria-label={t("Main navigation")}
+        onKeyDown={onDrawerKey}
+        onBlur={e => {
+          // A late field lookup focuses the planner; keep the user's place in the drawer.
+          if (open && isPhone() && !e.currentTarget.contains(e.relatedTarget)) e.target.focus();
+        }}
+      >
         <a className="explore-brand" href="#/explore" title={tip("Soil Sense")} onClick={closeDrawer}>
           <LogoMark size={40} />
           <span className="er-label">Soil Sense</span>
         </a>
-        <button type="button" className="rail-toggle" aria-expanded={open} title={tip(toggleLabel)} onClick={() => setOpen(!open)}>
+        <button ref={toggle} type="button" className="rail-toggle" aria-expanded={open} title={tip(toggleLabel)} onClick={e => {
+          if (isPhone()) e.currentTarget.focus();
+          setOpen(!open);
+        }}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="4" width="18" height="16" rx="2" />
             <path d="M9 4v16" />
@@ -93,7 +133,7 @@ export function ExploreRail({ onLayers, solid = false, current }: { onLayers?: (
         {LINKS.slice(3).map(link)}
         <div className="explore-rail-bottom">
           <button type="button" title={LANGUAGE_NAMES[next]} onClick={() => setLanguage(next)}>
-            <span className="er-code" aria-hidden="true">{language.toUpperCase()}</span>
+            <span className="er-code">{language.toUpperCase()}</span>{" "}
             <span className="er-label">{t("Language")}: {LANGUAGE_NAMES[language]}</span>
           </button>
           {user ? (

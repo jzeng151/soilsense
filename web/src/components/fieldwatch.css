@@ -72,3 +72,9 @@
 .fw-watch-settings label { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; font-size: var(--text-sm); min-height: 44px; }
 .fw-watch-settings input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--color-primary); }
 .fw-watch-settings select { min-height: 44px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); padding: 0 0.5rem; background: var(--color-surface); color: var(--color-text); font-size: var(--text-md); }
+
+/* The longest farm or crop option must not set the minimum width of the entire card. */
+.fw, .fw-agent { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.fw-agent-controls label { flex-wrap: wrap; min-width: 0; }
+.fw-watch-settings, .fw-watch-settings label { min-width: 0; }
+.fw-agent-controls select, .fw-watch-settings select { min-width: 0; max-width: 100%; }

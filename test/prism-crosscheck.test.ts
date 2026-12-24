@@ -4,6 +4,7 @@ import { getPrism,parsePrismCsv } from "../src/worker/data/prism";
 const csv=`PRISM Time Series Data
 Location: Lat: 38 Lon: -101.25 Elev: unknown
 Spatial resolution: 4km
+Period: 2023-05-01 - 2023-05-02
 Dataset: AN91d
 PRISM day definition: 24 hours ending at 1200 UTC on the day shown
 Grid Cell Interpolation: Off

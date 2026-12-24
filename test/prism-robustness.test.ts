@@ -2,10 +2,40 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { crosscheckText } from "../src/worker/data/crosscheckHttp";
 import { getCrosscheckPower, getCrosscheckDaymet } from "../src/worker/data/crosscheckWeather";
-import { prismStability, parsePrismCsv } from "../src/worker/data/prism";
+import { getPrism, prismStability, parsePrismCsv } from "../src/worker/data/prism";
 import { clearMemoryCache } from "../src/worker/lib/cache";
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); clearMemoryCache(); });
 describe("PRISM evidence robustness", () => {
+  const recorded = readFileSync("test/fixtures/prism/prism-20230510-20230512.csv", "utf8");
+  function request(csv: string, normals = false) {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ errors: false, result: { csv: "abc/PRISM_subset.csv" } }))
+      .mockResolvedValueOnce(new Response(csv)));
+    return getPrism(undefined, 38.00004, -101.25004, "2023-05-10", "2023-05-12", normals);
+  }
+  it.each([
+    ["latitude", recorded.replace("38.0000", "38.0001")],
+    ["longitude", recorded.replace("-101.2500", "-101.2600")],
+    ["missing location", recorded.replace("Location:", "Other:")],
+    ["grid", recorded.replace("4km", "4km-interpolated")],
+    ["period", recorded.replace("Period: 2023-05-10", "Period: 2023-05-09")],
+    ["missing period", recorded.replace("Period:", "Other:")],
+    ["duplicate", `${recorded}\n2023-05-12,6.43,9.1,25.7`],
+    ["outside period", `${recorded}\n2023-05-09,2,3,4`],
+  ])("rejects a mismatched PRISM %s before caching", async (_, csv) => {
+    await expect(request(csv)).rejects.toThrow(/PRISM/);
+    expect((await request(recorded)).rows.map(d => d.rain)).toEqual([0, 0, 6.43]);
+  });
+  it.each(["", "Period: "])("checks normals at the same point with period prefix %j", async prefix => {
+    const period = `${prefix}Monthly 1991-2020 Normals`;
+    const normals = recorded.replace("AN91d", "Norm91m").replace("Period: 2023-05-10 - 2023-05-12", period)
+      .split("2023-05-10,")[0] + "January,10.29,-8.3,7.4\nAnnual,478.19,2,18";
+    await expect(request(normals.replace(period, `${period}\nPeriod: 1981-2010`), true)).rejects.toThrow(/PRISM/);
+    await expect(request(normals.replace(period, `${period}\n${period}`), true)).rejects.toThrow(/PRISM/);
+    await expect(request(normals.replace("1991", "1981"), true)).rejects.toThrow(/PRISM/);
+    await expect(request(normals.replace("38.0000", "48.0000"), true)).rejects.toThrow(/PRISM/);
+    expect((await request(normals, true)).rows).toEqual([{ date: "January", rain: 10.29, tmin: -8.3, tmax: 7.4 }]);
+  });
   it("bounds a body that stalls after successful headers", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new ReadableStream({ start() {} }))));

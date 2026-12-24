@@ -15,6 +15,7 @@
 // Missing soil data never produces "dry": low rain alone gives at most "watch" (soil unconfirmed).
 
 import { et0HargreavesMm, type DailyRecord } from "../../engine/climate";
+import { WATCH_WINDOW_DAYS } from "../../shared/fieldWatchReplay";
 
 export type WatchStatus = "ok" | "watch" | "dry" | "insufficient";
 
@@ -22,7 +23,7 @@ export type WatchStatus = "ok" | "watch" | "dry" | "insufficient";
 export const RULE_VERSION = 2;
 
 export const THRESHOLDS = {
-  windowDays: 14,
+  windowDays: WATCH_WINDOW_DAYS,
   rootDays: 7,
   /** Look back at most this many days from today for a complete 14-day window (NASA POWER lags a few days). */
   maxLagDays: 21,

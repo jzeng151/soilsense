@@ -13,22 +13,43 @@ try {
 for (const [width, language] of [[1280, 'en'], [320, 'en'], [320, 'es']]) {
 const page = await browser.newPage({ viewport: { width, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message));
-  await page.goto(base);
-  await page.getByRole('button', { name: 'Kansas', exact: true }).click();
-  await page.getByRole('button', { name: 'Yes, this is my field' }).click({ timeout: 120000 });
+  await page.goto(new URL('/#/explore?lat=38.1095&lon=-100.706&label=Finney', base).href);
+  // The feature branch has a standalone planner; the target embeds it in Explore.
+  const kansas = page.getByRole('button', { name: 'Kansas', exact: true });
+  const questions = page.getByRole('heading', { name: 'Three quick questions' });
+  await kansas.or(questions).first().waitFor({ timeout: 120000 });
+  const standalone = await kansas.isVisible();
+  if (standalone) {
+    await kansas.click();
+    await page.getByRole('button', { name: 'Yes, this is my field' }).click({ timeout: 120000 });
+  } else {
+    await page.getByRole('group', { name: 'Crop grown this season' }).getByRole('button', { name: 'Corn', exact: true }).click();
+    await page.getByRole('group', { name: 'Water supply' }).getByRole('button').last().click();
+  }
   await page.getByRole('button', { name: 'Show my plan' }).click();
   await page.locator('.jr-answer').waitFor({ timeout: 180000 });
   if (language === 'es') {
-    await page.getByRole('button', { name: 'ES Español', exact: true }).click();
-    await page.locator('summary').filter({ hasText: /^Comparación PRISM/ }).waitFor();
+    if (standalone) await page.getByRole('button', { name: 'ES Español', exact: true }).click();
+    else {
+      const rail = page.locator('.explore-rail:visible');
+      const toggle = rail.locator('.rail-toggle');
+      if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+      await rail.locator('.er-code').click();
+      if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'true') await page.keyboard.press('Escape');
+      // The pre-drawer Explore rail expands on hover and keyboard focus.
+      await page.mouse.move(width - 1, 0);
+    }
+    await page.locator('summary').filter({ hasText: /^Comparación PRISM/ }).waitFor({ timeout: 180000 });
   }
   const summary = page.locator('summary').filter({ hasText: language === 'es' ? /^Comparación PRISM/ : /^PRISM \/ POWER/ });
   assert.equal(await summary.count(), 1);
-  await summary.click();
+  await summary.press('Enter');
   const card = summary.locator('..');
   await card.getByRole('button', { name: language === 'es' ? 'Consultar estimaciones' : 'Fetch source estimates' }).click();
   await card.getByText('prism: AN91d', { exact: true }).waitFor({ timeout: 70000 });
   await card.locator('details').evaluateAll(nodes => nodes.forEach(node => node.open = true));
+  const normals = card.locator('summary').filter({ hasText: 'Norm91m' }).locator('..');
+  assert.equal(await normals.locator('li').count(), 12, 'Expected twelve monthly PRISM normals');
   assert(await card.locator('tbody tr').count() > 0);
   const rows = await card.locator('tbody tr').allTextContents();
   assert.equal(await page.locator('html').getAttribute('lang'), language);

@@ -51,6 +51,22 @@ The documented releaseDate endpoint was reverified: Tmax grids 2023-05-01..03 re
 
 [Terms](https://prism.oregonstate.edu/terms/) were read again: reproduced data must prominently name PRISM Group, Oregon State University, URL and access date. The card footer now displays these even when individual raw-source disclosures are closed. No PRISM map images are reproduced. Sources remain revisable; dates within six calendar months are labelled provisional/revisable rather than calling every prior-year request stable.
 
+## Evidence checks and persistence
+
+The embedded comparison uses the coordinates sent to `/api/plan`, including the exact centroid when field planning supplies one. The plan cache groups points to four decimal places, so the returned plan can describe a nearby point in another IMERG cell. For example, at longitude −100.706, latitudes 38.09999 and 38.10001 share a plan key but fall in IMERG rows 1280 and 1281. The planner keeps the submitted point separately for `/api/prism-crosscheck`; it does not change cache keys, rewrite the plan or relabel provider measurements.
+
+The PRISM parser checks the Explorer point (allowing for four-decimal display rounding), 4 km grid, interpolation off, product, units, day boundary and period before caching. Daily dates must be unique and within the requested period. Normals use their own 1991–2020 period. A rejected CSV makes that source unavailable; a missing day or rain value leaves the PRISM total unknown. The `parser-v3` namespace avoids reusing subsets accepted by the older parser.
+
+For N PRISM labels, daily UTC POWER coverage counts 3 × (N + 1) values and IMERG counts N + 1 rainfall values. This includes the preceding UTC day; the same-label diagnostic tables still show N days. A missing endpoint is not zero rainfall.
+
+The admin route retrieves Final observations without the adapter’s best-effort D1 cache. It upserts the day records together, then reads each back through the same indexed key range as the public route (one write plus up to 16 reads). A memory hit can restore a deleted day, but an older acquisition cannot overwrite a newer one under the same revision. A write error, expired or absent row, or mismatch in the winning key, observation (including source), acquisition time or exact expiry returns 503. Success confirms persistence, **not** that every observation has a valid rainfall estimate. The offline SQLite tests use recorded observations for public reads and synthetic DAP4 points for the admin path, not a deployed Earthdata test.
+
+The admin route retains each shared IMERG Final day for 365 days from its own validated acquisition (`acquiredAtMs`, Unix milliseconds). A subset’s `retrievedAt` describes the window, not every day in it. Repeated, wider and narrower windows do not renew reused days. Older rows without per-day timestamps remain readable until expiry; the publisher never infers an acquisition time from the window. PRISM CSV retention remains 30 days.
+
+The IMERG table matches each UTC date to its observation and shows the acquisition time in UTC, including for the preceding day and for observations without a valid rain estimate. “Not recorded” means no acquisition time is available; “Not cached” means the public read found no live cache entry for that date. Neither status supplies a rainfall value or a timestamp from another source.
+
+If a day expires during assembly or a demo warm loaded a legacy observation without an acquisition time, the admin route discards the affected in-memory window and unusable days. It rebuilds once, reusing valid days at their original deadlines and fetching missing points from Earthdata. Neither attempt uses the adapter’s D1 cache. A second invalid window returns 503 without publication; a later request can try again on the same isolate. An expiry during D1 read-back also returns 503. Public reads never start this recovery.
+
 ## Cloud setup for owner
 
 No new bindings, packages, migrations or deployments. PRISM/POWER/Daymet require no new keys. Missing DB or provider responses remain explicit unavailable/unknown.
@@ -61,4 +77,4 @@ After owner deployment, repeat the live source read and browser smoke. Deploymen
 
 ## Reproduce
 
-`npm ci`; `npm run typecheck`; `npm test`; `npm run build`. Local-only: `npm run db:migrate:local`, then `npx wrangler dev -c wrangler.offline.jsonc --port 8798`. `node scripts/verify-prism.mjs` drives the actual built Kansas planner and opt-in card at 1280/en, 320/en and 320/es, expands loaded disclosures, saves screenshots/full axe output under ignored `test-results/prism/`, and asserts no PRISM-card overflow or selected WCAG axe violations. It records whole-page overflow separately, not as a claim about the card. The observed Spanish What-if water-card overflow (340/320 px) is outside this PR's evidence-card files; zero selected axe violations is not WCAG certification.
+`npm ci`; `npm run typecheck`; `npm test`; `npm run build`. Local-only: `npm run db:migrate:local`, then `npx wrangler dev -c wrangler.offline.jsonc --port 8798`. `node scripts/verify-prism.mjs` drives the Finney planner in Explore (or the standalone Kansas planner on older builds) at 1280/en, 320/en and 320/es. It fetches real source estimates, checks for all 12 monthly normals, expands disclosures, saves screenshots/full axe output under ignored `test-results/prism/`, and asserts no PRISM-card overflow or selected WCAG axe violations. It records whole-page overflow separately, not as a claim about the card. The observed Spanish What-if water-card overflow (340/320 px) is outside this PR's evidence-card files; zero selected axe violations is not WCAG certification.

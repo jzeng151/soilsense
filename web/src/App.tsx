@@ -234,11 +234,14 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
   const [asking, setAsking] = useState(false);
   const fieldAbort = useRef<AbortController | null>(null);
   const planAbort = useRef<AbortController | null>(null);
-  const inputState = { point, water, priority, constraints, goals, prices, measurements, thisYear, fieldId: planningField?.id, fieldHistoryEdits, language };
+  // Editing a plan invalidates it. Translating the same inputs should restart it instead.
+  // Invalid drafts may serialize to the same empty values as valid blanks.
+  const inputState = { point, water, priority, constraints, constraintsValid, goals, prices, pricesValid,
+    measurements, measurementsValid, thisYear, fieldId: planningField?.id, fieldHistoryEdits };
   const inputSignature = JSON.stringify(inputState);
   const latestInputs = useRef(inputSignature);
   latestInputs.current = inputSignature;
-  const pendingInputs = useRef<string | null>(null);
+  const pendingInputs = useRef<{ signature: string; language: typeof language } | null>(null);
   const top = useRef<HTMLDivElement>(null);
 
   const go = useCallback((s: Step) => {
@@ -291,14 +294,16 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
   }, [initialLocation?.lat, initialLocation?.lon, initialField?.id, pick, go]);
 
   useEffect(() => { onPlanChange?.(plan); }, [plan, onPlanChange]);
-  useEffect(() => {
+  const invalidatePlan = useCallback(() => {
+    planAbort.current?.abort();
+    pendingInputs.current = null;
+    setPlanLoading(false);
     setPlan(null);
-    if (pendingInputs.current !== null && pendingInputs.current !== inputSignature) {
-      planAbort.current?.abort();
-      pendingInputs.current = null;
-      setPlanLoading(false);
-    }
-  }, [inputSignature]);
+  }, []);
+  useEffect(() => {
+    // A water override submits the new inputs in the same render as the edit.
+    if (pendingInputs.current?.signature !== inputSignature) invalidatePlan();
+  }, [inputSignature, invalidatePlan]);
 
   const pickPoint = useCallback((lat:number,lon:number) => {
     // An explicit free-point/demo pick leaves field mode, preventing history/measurement mixups.
@@ -376,7 +381,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
     const ctrl = new AbortController();
     planAbort.current = ctrl;
     const submittedInputs = JSON.stringify({ ...JSON.parse(latestInputs.current), water: w });
-    pendingInputs.current = submittedInputs;
+    pendingInputs.current = { signature: submittedInputs, language };
     const recentCrops: CropId[] = [];
     if (lastMapped?.crop && lastMapped.year < THIS_SEASON) recentCrops.push(lastMapped.crop);
     if (thisYear) recentCrops.push(thisYear);
@@ -392,10 +397,13 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
     }
   }, [point, thisYear, water, priority, goals, lastMapped, go, language, measurements, measurementsValid, constraints, constraintsValid, prices, pricesValid, boundaryCatalog.enabled, planningField, fieldHistoryValid, fieldHistoryEdits]);
 
-  // Regenerate the server summary when switching languages on an existing result.
+  // Both in-flight and completed summaries come from the server in the requested language.
   useEffect(() => {
-    if (step === "plan" && plan && !planLoading && (plan.request.language ?? "en") !== language) void run();
-  }, [language, plan, planLoading, run, step]);
+    const requested = pendingInputs.current?.language ?? (plan ? plan.request.language ?? "en" : null);
+    if (!requested || requested === language) return;
+    if (step === "plan") void run();
+    else invalidatePlan();
+  }, [language, plan, run, step, invalidatePlan]);
 
   // Walk through the loading messages while the plan is being built.
   useEffect(() => {
@@ -439,11 +447,10 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
   const startOver = () => {
     // A location edit is tentative until Explore confirms it. Cancel must leave the current flow usable.
     if (embedded && onChooseLocation) { onChooseLocation(); return; }
-    planAbort.current?.abort();
+    invalidatePlan();
     setPoint(null);
     setSelectedFields([]);
     setField(null);
-    setPlan(null);
     setThisYear("");
     setZip("");
     setZipMsg(null);
@@ -884,8 +891,8 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
                 </details>
 
                 {/* stretch: data evidence */}
-                <CropTimingEvidence key={`${plan.request.lat}:${plan.request.lon}`} lat={plan.request.lat} lon={plan.request.lon} />
-                <HistoricalScenarios key={`${plan.request.lat}:${plan.request.lon}`} lat={plan.request.lat} lon={plan.request.lon} />
+                <CropTimingEvidence key={`timing:${plan.request.lat}:${plan.request.lon}`} lat={plan.request.lat} lon={plan.request.lon} />
+                <HistoricalScenarios key={`historical:${plan.request.lat}:${plan.request.lon}`} lat={plan.request.lat} lon={plan.request.lon} />
                 {/* /stretch: data evidence */}
 
                 <form className="jr-card ask" onSubmit={ask}>

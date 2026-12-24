@@ -26,6 +26,7 @@ import { BadYears, DroughtReplay, WATER_LABELS, WaterOptions } from "./component
 import { IndicatorGuide, SoilBuild } from "./components/SoilBuild";
 import { SecondOpinion } from "./components/SecondOpinion";
 import { CROP_COLORS, PlanRow, TopPlan } from "./components/PlanCard";
+import { FertilizerDrafts } from "./components/FertilizerProducts";
 import { LogoMark } from "./components/Logo";
 import { Sprout } from "./components/Sprout";
 
@@ -671,6 +672,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
         )}
 
         {/* ---------- Step 3: the plan ---------- */}
+        <FertilizerDrafts key={inputSignature}>
         {step === "plan" && (
           <section aria-live="polite">
             {planningField && <FieldPlanHistory field={planningField} values={planningValues} used={plan?.request.recentCrops} onEdit={()=>go("questions")} />}
@@ -931,6 +933,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
             )}
           </section>
         )}
+        </FertilizerDrafts>
       </MainTag>
       <footer className="foot">{t("Soil Sense · A crop consultant in every farmer's pocket · Data from NASA and USDA")}</footer>
     </div>

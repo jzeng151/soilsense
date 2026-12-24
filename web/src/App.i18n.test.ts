@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FieldResponse, PlanResponse } from "../../src/shared/types";
 import { buildPlan } from "../../src/engine/plan";
+import { withFertilizer } from "../../src/engine/fertilizer";
 import { parsePower } from "../../src/engine/climate";
 import { App } from "./App";
 import { LanguageProvider, LANGUAGE_STORAGE_KEY } from "./i18n";
@@ -31,6 +32,22 @@ function button(text: string): HTMLButtonElement {
   return found;
 }
 async function click(text: string) { await act(async () => button(text).click()); }
+const enter = (input: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+async function submitLimePlan() {
+  await click("Kansas");
+  await click("Yes, this is my field →");
+  await click("Corn");
+  await act(async () => container.querySelectorAll<HTMLButtonElement>('[aria-label="Water supply"] button')[1]!.click());
+  await click("Most profitMoney per acre");
+  for (const [name, value] of Object.entries({ ph: "5.6", organicMatterPct: "2.2", mehlich3P: "9", extractableK: "75", bufferPh: "6.3" })) {
+    await enter(container.querySelector<HTMLInputElement>(`.measurements input[name="${name}"]`)!, value);
+  }
+  await click("Show my plan →");
+}
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -48,6 +65,73 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
 describe("main flow language", () => {
+  it("shares ECC with identical current practice and follows the rotation, not its rank", async () => {
+    const captured = JSON.parse(readFileSync("test/fixtures/plan-finney-inputs.json", "utf8"));
+    const climate = parsePower(JSON.parse(readFileSync("test/fixtures/power-finney-county-ks.json", "utf8")));
+    vi.mocked(fetchPlan).mockImplementation(async request => {
+      const result = buildPlan({ ...captured, climate, cropHistory: field.cropHistory, now: new Date(captured.now), request });
+      const best = result.plans[0]!;
+      // Same first crop-year, but a different later cover. Simulate a rerank
+      // while the inputs are unchanged and the translated result is loading.
+      const other = { ...best, years: best.years.map((y, i) => i !== 1 ? y : {
+        ...y, cover: y.cover === "none" ? "cereal_rye" as const : "none" as const,
+      }) };
+      const ordered = request.language === "es" ? [other, best] : [best, other];
+      return withFertilizer({ ...result, currentPractice: { ...best, id: "current" },
+        plans: ordered.map((p, i) => ({ ...p, id: `plan-${i + 1}` })) });
+    });
+    await submitLimePlan();
+    const top = () => container.querySelector<HTMLInputElement>(".top-plan .fertilizer-guide input")!;
+    const rows = () => [...container.querySelectorAll(".plan-row")].map(row => row.querySelector<HTMLInputElement>(".fertilizer-guide input")!.value);
+    await enter(top(), "80");
+    expect.soft(rows()).toEqual(["80", "", "80"]);
+    await click("ES");
+    expect.soft(top().value).toBe("");
+    expect.soft(rows()).toEqual(["", "80", "80"]);
+    await enter(top(), "65");
+    await click("한국어");
+    expect(top().value).toBe("80");
+    expect(rows()).toEqual(["80", "65", "80"]);
+  });
+
+  it("keeps supplier ECC by rotation and year through translated plans, not edited inputs", async () => {
+    const captured = JSON.parse(readFileSync("test/fixtures/plan-finney-inputs.json", "utf8"));
+    const climate = parsePower(JSON.parse(readFileSync("test/fixtures/power-finney-county-ks.json", "utf8")));
+    // Resolve in a separate render, like a network request. An immediate mock
+    // batches loading and success and never unmounts the previous calculator.
+    let resolvePlan!: () => void;
+    vi.mocked(fetchPlan).mockImplementation(request => new Promise(resolve => {
+      resolvePlan = () => resolve(withFertilizer(buildPlan({
+        ...captured, climate, cropHistory: field.cropHistory, now: new Date(captured.now), request,
+      })));
+    }));
+    await submitLimePlan();
+    await act(async () => resolvePlan());
+    const inputs = (selector = ".top-plan") => [...container.querySelectorAll<HTMLInputElement>(`${selector} .fertilizer-guide input`)];
+    const amount = () => inputs()[0]!.nextElementSibling!.textContent!.split(" ")[0];
+    expect(inputs().length).toBeGreaterThan(0);
+    await enter(inputs()[0]!, "80");
+    const first = amount();
+    expect(Number(first)).toBeGreaterThan(0);
+    const alternative = ".plan-row:nth-of-type(2)";
+    expect(inputs(alternative).length).toBeGreaterThan(0);
+    await enter(inputs(alternative)[0]!, "65");
+    for (const lang of ["ES", "한국어", "EN"]) {
+      await click(lang);
+      expect(inputs()).toHaveLength(0);
+      await act(async () => resolvePlan());
+      expect(inputs()[0]!.value).toBe("80");
+      expect(amount()).toBe(first);
+      expect(inputs().slice(1).every(input => input.value === "")).toBe(true);
+      expect(inputs(alternative)[0]!.value).toBe("65");
+    }
+    await click("Change");
+    await enter(container.querySelector<HTMLInputElement>('input[name="mehlich3P"]')!, "10");
+    await click("Show my plan →");
+    await act(async () => resolvePlan());
+    expect(inputs()[0]!.value).toBe("");
+  });
+
   it.each(["EN", "ES", "한국어"])("renders Finney reasons starting in %s and follows the active language and crop", async start => {
     const captured = JSON.parse(readFileSync("test/fixtures/plan-finney-inputs.json", "utf8"));
     const climate = parsePower(JSON.parse(readFileSync("test/fixtures/power-finney-county-ks.json", "utf8")));

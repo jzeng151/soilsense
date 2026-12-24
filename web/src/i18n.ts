@@ -71,6 +71,8 @@ export const messages = {
   "Yield": "Rendimiento",
   "Remove yield year": "Eliminar año de rendimiento",
   "Clear my measurements": "Borrar mis mediciones",
+  "Incomplete number": "Número incompleto",
+  "Clear incomplete numbers": "Borrar números incompletos",
   "Check your measurements: use the ranges shown, complete each yield row, and enter distinct past years (at most 5 per crop).": "Revisa tus mediciones: usa los rangos indicados, completa cada fila de rendimiento e ingresa años anteriores distintos (máximo 5 por cultivo).",
   "Browser storage is unavailable. Your measurements work for this visit but will not survive a reload.": "El almacenamiento del navegador no está disponible. Tus mediciones funcionan en esta visita pero se perderán al recargar.",
   "Map estimate used": "Se usa la estimación del mapa",

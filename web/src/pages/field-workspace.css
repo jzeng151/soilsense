@@ -1,7 +1,15 @@
 /* One planning flow in Explore. The hidden tab stays mounted to preserve the farmer's inputs. */
-.explore-page.assistant-open.has-location:has(.is-planning) { --assist-w: min(792px, calc(100vw - var(--rail-w))); }
+/* Reserve a usable strip for the map before sizing either panel. The assistant's own
+   width is --assist-w minus its two 16px gutters (see explore.css). */
+@media (width > 700px) {
+  .explore-page.assistant-open.has-location {
+    --available: calc(100vw - var(--rail-w));
+    --map-room: clamp(152px, var(--available) - 352px, 280px);
+    --assist-w: min(var(--panel-limit, 416px), var(--available) - var(--map-room));
+  }
+  .explore-page.assistant-open:has(.is-planning) { --panel-limit: 792px; }
+}
 @media (max-width: 700px) {
-  .explore-page.assistant-open.has-location:has(.is-planning) { --assist-w: 0px; }
   /* The planning sheet covers the lower map. Keep credits in the exposed top strip,
      not floating over the farmer's form, and hide only the optional scale there. */
   .explore-page.assistant-open:has(.is-planning) .maplibregl-ctrl-bottom-right { bottom: auto; top: 12px; right: 12px; }
@@ -9,7 +17,6 @@
 }
 .explore-workspace { flex-direction: column; background: color-mix(in srgb, var(--field-cream) 88%, transparent); backdrop-filter: blur(16px); border-radius: 20px; overflow: hidden; box-shadow: var(--shadow-lg); }
 .explore-workspace[hidden], .explore-workspace [hidden] { display: none !important; }
-.explore-page .explore-workspace.is-planning { width: min(760px, calc(100vw - var(--rail-w) - 32px)); }
 .workspace-tabs { display: flex; gap: 8px; align-items: center; padding: 10px; border-bottom: 1px solid var(--color-border-strong); flex: none; }
 .workspace-tabs button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--color-input-border); border-radius: 12px; background: var(--field-cream); color: var(--color-text); cursor: pointer; }
 .workspace-tabs button[aria-pressed="true"] { background: var(--canopy); color: var(--field-cream); }

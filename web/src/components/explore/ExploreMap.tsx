@@ -6,12 +6,21 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 // Point it at the worker file Vite emits so GeoJSON sources (ZIP outline, field outlines) load.
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
+import { NavRailContext } from "./ExploreRail";
 import type { FieldBoundary } from "../../../../src/shared/fields";
 import type { ExploreLocation } from "./location";
 
 /** Current rail width (--rail-w follows the rail's open/minimized toggle); `fallback` if CSS is unavailable. */
 const railWidth = (fallback: number) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--rail-w")) || fallback;
+function fieldPadding(container: HTMLElement) {
+  const width = container.clientWidth;
+  const left = railWidth(76);
+  // Follow the actual floating panel, including its gutters. Phone sheets sit below the map.
+  const panel = container.closest(".explore-page")?.querySelector<HTMLElement>(".explore-assistant:not([hidden])");
+  const right = panel && window.matchMedia("(width > 700px)").matches ? width - panel.getBoundingClientRect().left : 0;
+  return { top: 0, bottom: 0, left, right };
+}
 export const NASA_TILES =
   "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg";
 export const MODIS_TILES =
@@ -39,6 +48,7 @@ const empty: GeoJSON.FeatureCollection = {
   features: [],
 };
 export function ExploreMap(props: Props) {
+  const { open: railOpen } = useContext(NavRailContext);
   const el = useRef<HTMLDivElement>(null),
     map = useRef<GLMap | null>(null),
     latest = useRef(props);
@@ -129,11 +139,14 @@ export function ExploreMap(props: Props) {
     m.on("error", (e) => {
       if (e.error?.message?.includes("WebGL")) latest.current.onError();
     });
+    // Also collapse on rotation into short landscape, not just on an initial phone load.
+    const compact = window.matchMedia("(max-width: 700px), (max-height: 540px)");
+    const compactCredits = () => {
+      if (compact.matches) corner?.querySelector(".maplibregl-compact")?.classList.remove("maplibregl-compact-show");
+    };
+    compact.addEventListener("change", compactCredits);
     m.on("load", () => {
-      // Phones: start the compact attribution collapsed (MapLibre opens it) so it does not cover the
-      // ZIP card or assistant controls; the 24×24 info toggle still exposes the full credits.
-      const attrib = el.current?.querySelector(".maplibregl-ctrl-attrib.maplibregl-compact");
-      if (attrib && window.matchMedia("(max-width: 700px)").matches) attrib.classList.remove("maplibregl-compact-show");
+      compactCredits();
       const css = getComputedStyle(el.current!);
       const line = css.getPropertyValue("--color-on-data").trim() || "white";
       const selected = css.getPropertyValue("--color-accent").trim();
@@ -218,6 +231,7 @@ export function ExploreMap(props: Props) {
       motion.removeEventListener('change', onMotion);
       resize.disconnect();
       credits?.disconnect();
+      compact.removeEventListener("change", compactCredits);
       clearInterval(spin);
       latest.current.onReady(null);
       m.remove();
@@ -237,7 +251,7 @@ export function ExploreMap(props: Props) {
             center: [p.lon, p.lat] as [number, number],
             zoom: p.zip ? 12 : 14,
             // Keep the field centred in the map area left visible by the rail (open or minimized) and Sprout panel.
-            padding: window.innerWidth > 700 ? { top: 0, bottom: 0, left: railWidth(76), right: props.panelMode === "closed" ? 0 : Math.min(window.innerWidth - 176, props.panelMode === "plan" ? 792 : 416) } : { top: 0, bottom: 0, left: railWidth(56), right: 0 },
+            padding: fieldPadding(m.getContainer()),
           }
         : {
             center: [-95, 30] as [number, number],
@@ -251,7 +265,16 @@ export function ExploreMap(props: Props) {
           };
       if (!p || !animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
         m.jumpTo(camera);
-      else m.flyTo({ ...camera, duration: 2400, essential: false });
+      else {
+        // A flight interpolates a snapshot of the transform. Reapply a resize that
+        // happened mid-flight, or its final frame restores the old canvas center.
+        const { clientWidth, clientHeight } = m.getContainer();
+        m.flyTo({ ...camera, duration: 2400, essential: false });
+        m.once("moveend", () => {
+          const container = m.getContainer();
+          if (container.clientWidth !== clientWidth || container.clientHeight !== clientHeight) m.resize();
+        });
+      }
     };
     apply();
     const breakpoint = window.matchMedia('(max-width: 700px)');
@@ -259,6 +282,25 @@ export function ExploreMap(props: Props) {
     breakpoint.addEventListener('change', onBreakpoint);
     return () => breakpoint.removeEventListener('change', onBreakpoint);
   }, [props.location, props.panelMode]);
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !props.location) return;
+    // The rail overlays the canvas: toggling it doesn't trigger MapLibre's resize observer.
+    // Adjust only the padding, preserving pan/zoom and letting any flight finish first.
+    const sync = () => {
+      if (m.isMoving() || !m.getContainer().clientWidth) return;
+      const padding = fieldPadding(m.getContainer());
+      const current = m.getPadding();
+      if (current.left !== padding.left || current.right !== padding.right) m.setPadding(padding);
+    };
+    sync();
+    m.on("moveend", sync);
+    m.on("resize", sync);
+    return () => {
+      m.off("moveend", sync);
+      m.off("resize", sync);
+    };
+  }, [railOpen, props.location, props.panelMode]);
   useEffect(() => {
     const m = map.current;
     if (!m) return;

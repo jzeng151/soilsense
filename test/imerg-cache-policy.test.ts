@@ -6,14 +6,18 @@ import { imergTtlSeconds } from "../src/worker/imerg/cache-policy";
 vi.mock("../src/worker/imerg/client", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/worker/imerg/client")>(),
   // Explicit synthetic fixture: only exercising cache retention, not NASA retrieval.
-  retrieveSubset: vi.fn(async (_env, _lat, _lon, start, end, stream) => ({ start, end, stream, observations: Array.from({ length: 14 }, () => ({ mm: 1 })) })),
+  retrieveSubset: vi.fn(async (_env, _lat, _lon, start, end, stream) => ({ start, end, stream, retrievedAt: new Date().toISOString(), observations: Array.from({ length: 14 }, () => ({ mm: 1 })) })),
 }));
 afterEach(() => { clearMemoryCache(); vi.restoreAllMocks(); vi.useRealTimers(); });
 it("retains Final comparisons across the old 30-day expiry in D1 while Late expires after one hour", async () => {
   vi.useFakeTimers();
   const rows = new Map<string, { value: string; expires_at: number }>();
   const db = { prepare: (sql: string) => ({ bind: (...args: unknown[]) => ({
-    first: async () => rows.get(args[0] as string) ?? null,
+    first: async () => {
+      if (!sql.startsWith("INSERT")) return rows.get(args[0] as string) ?? null;
+      rows.set(args[0] as string, { value: args[1] as string, expires_at: args[2] as number });
+      return { key: args[0] };
+    },
     run: async () => { if (sql.startsWith("INSERT")) rows.set(args[0] as string, { value: args[1] as string, expires_at: args[2] as number }); return { success: true }; },
   }) }) } as unknown as D1Database;
   const values = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`202207${String(i + 1).padStart(2, "0")}`, 1]));

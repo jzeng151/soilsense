@@ -57,3 +57,25 @@ it.each(["en", "es"] as const)("opens the public how-it-works route in %s with s
     container.remove();
   }
 });
+
+it.each([
+  ["en", "tries to refresh at most one", "may be delayed"],
+  ["es", "intenta actualizar como máximo un", "pueden retrasarse"],
+  ["ko", "최대 한 구간", "지연될 수 있습니다"],
+] as const)("describes IMERG refresh as conditional, not guaranteed, in %s", async (language, attempt, delay) => {
+  // The public description must be available even when background services are offline.
+  const requests = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 503 }));
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+  window.location.hash = "#/how-it-works";
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(createElement(Shell)));
+    const row = [...container.querySelectorAll("tbody tr")].find(tr => tr.querySelector("th span")?.textContent === "Cron Triggers");
+    const description = row?.querySelector("td")?.textContent;
+    for (const detail of ["*/5 * * * *", "NASA IMERG", "Earthdata", attempt, delay]) expect(description).toContain(detail);
+  } finally {
+    requests.mockRestore();
+    await act(async () => root.unmount());
+  }
+});

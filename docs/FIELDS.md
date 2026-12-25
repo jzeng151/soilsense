@@ -2,7 +2,7 @@
 
 ## Enable and integration
 
-Off by default. Set Worker `FIELDS_ENABLED=on` explicitly (local example below); no default Wrangler variable, migration, account or cloud binding was added. `/api/fields/status` and `/api/fields` otherwise return HTTP 404 with exactly `{"error":"fields disabled"}`. The browser renders controls only after the status endpoint returns `enabled:true`.
+Off by default. Set Worker `FIELDS_ENABLED=on` explicitly (local example below). This shared switch also enables [My Fields registration and monitoring](MULTI-FIELD-WATCH.md), not just public outlines. Review both before enabling it. `/api/fields/status` and `/api/fields` otherwise return HTTP 404 with exactly `{"error":"fields disabled"}`. The browser renders controls only after the status endpoint returns `enabled:true`.
 
 ```sh
 npm ci

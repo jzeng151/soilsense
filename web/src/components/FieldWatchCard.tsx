@@ -3,7 +3,7 @@ import { translate, watchText, useI18n } from "../i18n";
 // Field Watch card: the latest background check for each demo farm. The checks run on Cloudflare
 // every hour (Cron Trigger) whether or not anyone has this page open; results come from D1.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./fieldwatch.css";
 import { Sprout } from "./Sprout";
 import type { DistrictOutlook as Outlook } from "../../../src/shared/districtOutlook";
@@ -43,6 +43,13 @@ interface Latest {
 }
 
 const LABEL: Record<Status, string> = { ok: "OK", watch: "Watch", dry: "Dry spell", insufficient: "No data", error: "Error" };
+const MANUAL_TIMEOUT_MS = 90_000;
+const MANUAL_FAILURE = "Check failed. Try again.";
+
+function latestTime(incoming: number | null, previous?: number | null): number | null {
+  if (incoming == null) return previous ?? null;
+  return previous == null ? incoming : Math.max(incoming, previous);
+}
 
 function ago(t: number | null, now: number, language: Language): string {
   if (!t) return translate(language, "never");
@@ -62,46 +69,114 @@ export function FieldWatchCard() {
   const [data, setData] = useState<Latest | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ kind: "result" | "failure"; text: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch("/api/fieldwatch/latest");
-      const body = (await res.json().catch(() => ({}))) as Latest;
-      if (!res.ok) throw new Error(body.error ?? `Field Watch is unavailable (${res.status}).`);
-      setData(body);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Field Watch is unavailable.");
+  // “Just now” and cooldown notices are temporary. A failed attempt still needs a retry.
+  useEffect(() => {
+    if (note?.kind !== "result") return;
+    const timer = window.setTimeout(() => setNote(current => current === note ? null : current), 60_000);
+    return () => window.clearTimeout(timer);
+  }, [note]);
+
+  const latest = useRef<AbortController | null>(null);
+  const manual = useRef<AbortController | null>(null);
+  // latestRuns reads the farms and each summary time in separate queries. Merge
+  // them independently against the last delivery, even before React renders.
+  const displayed = useRef<Latest | null>(null);
+  const acceptDashboard = useCallback((body: Latest, latePoll = false) => {
+    const previous = displayed.current;
+    const runs = [...body.runs];
+    let retained = 0;
+    let changedCheck = false;
+    for (const old of previous?.runs ?? []) {
+      const index = runs.findIndex(run => run.fieldId === old.fieldId);
+      const next = runs[index];
+      // Equal checks refresh IMERG. An undated, already pending poll loses to a manual result.
+      if (next && (next.checkedAt != null
+        ? next.checkedAt >= (old.checkedAt ?? 0)
+        : old.checkedAt == null && !latePoll)) {
+        if (next.checkedAt !== old.checkedAt || next.runId !== old.runId || next.checkCount !== old.checkCount) changedCheck = true;
+        continue;
+      }
+      if (next) runs[index] = old;
+      else runs.push(old);
+      retained++;
     }
+    const lastCronAt = latestTime(body.lastCronAt, previous?.lastCronAt);
+    const lastCheckAt = latestTime(body.lastCheckAt, previous?.lastCheckAt);
+    if (previous && retained > 0 && retained === runs.length) {
+      if (lastCronAt === previous.lastCronAt && lastCheckAt === previous.lastCheckAt) return false;
+      displayed.current = { ...previous, lastCronAt, lastCheckAt };
+    } else {
+      displayed.current = { ...body, runs, lastCronAt, lastCheckAt };
+    }
+    setData(displayed.current);
+    setError(null);
+    // Compare the merged checks, not response identity: a poll may refresh only IMERG or cron metadata.
+    if (previous && (changedCheck || runs.length !== previous.runs.length || lastCheckAt !== previous.lastCheckAt)) {
+      setNote(current => current?.kind === "result" ? null : current);
+    }
+    // A manual note describes the latest check across all farms, not the last cron.
+    return retained === 0 && lastCheckAt === (body.lastCheckAt ?? null);
   }, []);
+  const load = useCallback(async () => {
+    latest.current?.abort();
+    const request = latest.current = new AbortController();
+    const atStart = displayed.current;
+    try {
+      const res = await fetch("/api/fieldwatch/latest", { signal: request.signal });
+      const body = (await res.json().catch(() => ({}))) as Latest;
+      if (request.signal.aborted) return;
+      if (!res.ok) throw new Error(body.error ?? `Field Watch is unavailable (${res.status}).`);
+      acceptDashboard(body, displayed.current !== atStart);
+    } catch (e) {
+      if (!request.signal.aborted && displayed.current === atStart) setError(e instanceof Error ? e.message : "Field Watch is unavailable.");
+    }
+  }, [acceptDashboard]);
 
   useEffect(() => {
     void load();
     const poll = window.setInterval(() => void load(), 60_000);
     const tick = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => {
+      latest.current?.abort();
+      manual.current?.abort();
+      manual.current = null;
       window.clearInterval(poll);
       window.clearInterval(tick);
     };
   }, [load]);
 
   const runNow = async () => {
+    if (manual.current) return;
+    const request = manual.current = new AbortController();
     setBusy(true);
     setNote(null);
+    // One deadline for headers and JSON, even if the transport ignores cancellation.
+    const timeout = window.setTimeout(() => request.abort(), MANUAL_TIMEOUT_MS);
+    const cancelled = new Promise<never>((_, reject) => {
+      request.signal.onabort = () => reject(new Error(MANUAL_FAILURE));
+    });
     try {
-      const res = await fetch("/api/fieldwatch/run", { method: "POST" });
-      const body = (await res.json().catch(() => ({}))) as Latest;
-      if (!res.ok) throw new Error(body.error ?? `Check failed (${res.status}).`);
-      setData(body);
-      setError(null);
+      const post = fetch("/api/fieldwatch/run", { method: "POST", signal: request.signal });
+      const res = await Promise.race([post, cancelled]);
+      const body = (await Promise.race([res.json().catch(() => null), cancelled])) as Latest | null;
+      if (request.signal.aborted) return;
+      if (!res.ok) throw new Error(body?.error ?? `Check failed (${res.status}).`);
+      if (!body || !Array.isArray(body.runs)) throw new Error(MANUAL_FAILURE);
+      if (!acceptDashboard(body)) return;
       setNow(Date.now());
-      setNote(body.cooldown ? (body.message ?? "Checked less than a minute ago.") : "Checked all farms just now.");
+      setNote({ kind: "result", text: body.cooldown ? (body.message ?? "Checked less than a minute ago.") : "Checked all farms just now." });
     } catch (e) {
-      setNote(e instanceof Error ? e.message : "Check failed. Try again.");
+      if (manual.current === request) setNote({ kind: "failure", text: e instanceof Error && !request.signal.aborted ? e.message : MANUAL_FAILURE });
     } finally {
-      setBusy(false);
+      window.clearTimeout(timeout);
+      request.signal.onabort = null;
+      if (manual.current === request) {
+        manual.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -147,7 +222,7 @@ export function FieldWatchCard() {
                       </li>
                     ))}
                   </ul>
-                  <ImergNote field={r.fieldId} end={r.dataThrough} />
+                  <ImergNote key={r.dataThrough} field={r.fieldId} end={r.dataThrough} snapshot={r} />
                   <p className="fw-meta">{tx("Run")}{" "}<code>{r.runId}</code> · {r.trigger === "cron" ? tx("automatic (Cron Trigger)") : tx("run by hand")}{" "}{tx("· checked")}{" "}{r.checkCount}{tx("× on this data")}</p>
                 </div>
               </details>
@@ -163,7 +238,7 @@ export function FieldWatchCard() {
         </button>
         {note && (
           <span className="fw-note" role="status">
-            {localize(note)}
+            {localize(note.text)}
           </span>
         )}
       </footer>

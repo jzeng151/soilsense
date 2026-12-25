@@ -1,3 +1,4 @@
+import { readWindow } from "./cache-policy";
 import { Hono } from "hono";
 import type { Env } from "../env";
 import { WATCHED_FIELDS } from "../fieldwatch/run";
@@ -10,9 +11,10 @@ imerg.get("/comparison/:field", async (c) => {
   const end = c.req.query("end") ?? "2022-07-14", stream: Stream = c.req.query("stream") === "late" ? "late" : "final";
   try { days(end, end); } catch { return c.json({ error: "Invalid end day" }, 400); }
   if (!field) return c.json({ error: "Unknown demo field" }, 404);
+  c.header("Cache-Control", "no-store");
   if (c.env.DB) {
-    const row = await c.env.DB.prepare("SELECT value, expires_at FROM cache WHERE key = ?1").bind(comparisonKey(field.id, end, stream)).first<{ value: string; expires_at: number }>().catch(() => null);
-    if (row && row.expires_at > Date.now()) return c.json(JSON.parse(row.value) as Comparison);
+    const value = await readWindow<Comparison>(c.env.DB, comparisonKey(field.id, end, stream), stream);
+    if (value?.state === "available" && value.end === end && value.imerg?.stream === stream) return c.json(value);
   }
   return c.json({ state: "unavailable", note: "Optional IMERG evidence has not been retrieved for this window, or its cache expired. POWER and Field Watch are unchanged." });
 });

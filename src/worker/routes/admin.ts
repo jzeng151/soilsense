@@ -1,10 +1,10 @@
 // Admin API for the dashboard's Settings page: edit the phone voice agent and review call activity.
-// No separate Settings password (the owner's choice): any signed-in user can use Settings, like the
-// rest of the dashboard. Scripts can use `Authorization: Bearer <ADMIN_TOKEN>` if that secret is set.
+// Anyone can have an account, so signing in is not enough: the email must be in ADMIN_EMAILS.
+// Scripts can use `Authorization: Bearer <ADMIN_TOKEN>` if that secret is set.
 
 import { Hono } from "hono";
 import { aiUsage } from "../lib/ai";
-import { currentUser } from "../lib/auth";
+import { currentUser, isAdmin } from "../lib/auth";
 import { isLiveDemoOn, liveRoom, setLiveDemo } from "../live/publish";
 import type { AppEnv } from "./auth";
 import {
@@ -32,8 +32,11 @@ admin.use("*", async (c, next) => {
   c.header("Cache-Control", "no-store");
   const given = (c.req.header("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (c.env.ADMIN_TOKEN && given && safeEqual(given, c.env.ADMIN_TOKEN)) return next();
-  if (await currentUser(c)) return next();
-  return c.json({ error: "Please sign in." }, 401);
+  const user = await currentUser(c);
+  if (!user) return c.json({ error: "Please sign in." }, 401);
+  // 403, not 401: the dashboard treats 401 as an ended session and would sign them out.
+  if (!isAdmin(c.env, user)) return c.json({ error: "Only the Soil Sense team can use Settings." }, 403);
+  return next();
 });
 
 const migrationHint = (err: unknown) =>

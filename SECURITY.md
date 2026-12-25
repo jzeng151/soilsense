@@ -77,11 +77,11 @@ If we cannot reproduce or fix something, we will tell you why. With your permiss
 
 ## Data Handling
 
-- **Accounts:** SoilSense has no user accounts and no passwords.
+- **Accounts:** Optional, through Sign in with Google. We store the email address, Google account ID, creation time and hashed session tokens; no passwords and no Google tokens. See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
 - **Inputs:** Field locations are used to fetch climate, soil, and crop-history data. Phone callers provide a ZIP code, crop, irrigation status, and priority.
 - **Phone numbers:** Stored masked (for example, `***0123`) in plan and call logs.
 - **Caching:** Upstream responses are cached in Cloudflare D1: NASA POWER for 30 days, soil for 90 days, and crop history for 180 days.
-- **Secrets:** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `NASS_API_KEY`, and `ADMIN_TOKEN` are stored as Cloudflare Worker secrets and are never committed. `.dev.vars.example` contains placeholders only.
+- **Secrets:** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `NASS_API_KEY`, `GOOGLE_CLIENT_SECRET`, and `ADMIN_TOKEN` are stored as Cloudflare Worker secrets and are never committed. `.dev.vars.example` contains placeholders only.
 
 ---
 

@@ -160,29 +160,16 @@
 .auth-main { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.25rem; padding: 2.5rem max(16px, env(safe-area-inset-right, 0px)) 2.5rem max(16px, env(safe-area-inset-left, 0px)); }
 .auth-card { width: 100%; max-width: 400px; display: grid; gap: 1.5rem; }
 .auth-logo-mobile { display: none; }
-.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: var(--radius-full); background: var(--color-subtle); border: 1px solid var(--color-border); }
-.auth-tabs button { border: 0; border-radius: var(--radius-full); padding: 0.5rem 0.75rem; background: transparent; color: var(--color-muted); font: inherit; font-size: 0.88rem; font-weight: 600; cursor: pointer; }
-.auth-tabs button.on { background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-sm); }
 .auth-head { display: grid; gap: 0.35rem; }
 .auth-head h1 { margin: 0; font-family: var(--font-display); font-size: 1.9rem; font-weight: 700; letter-spacing: -0.01em; }
 .auth-head p { margin: 0; color: var(--color-muted); }
-.auth-form { display: grid; gap: 1rem; }
-.auth-field { display: grid; gap: 0.4rem; font-size: 0.88rem; font-weight: 600; color: var(--color-text); }
-.auth-field small { font-weight: 400; color: var(--color-muted); font-size: 0.8rem; }
-.auth-field input { width: 100%; font: inherit; font-size: 0.95rem; font-weight: 400; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: 10px; padding: 0.7rem 0.85rem; box-sizing: border-box; }
-.auth-field input::placeholder { color: var(--color-muted); opacity: 0.8; }
-.auth-field input:focus { outline: none; border-color: var(--color-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 22%, transparent); }
-.auth-pw { position: relative; }
-.auth-pw input { padding-right: 4.2rem; }
-.auth-pw-toggle { position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: var(--color-primary); font: inherit; font-size: 0.8rem; font-weight: 600; padding: 0.35rem 0.55rem; border-radius: 7px; cursor: pointer; }
-.auth-pw-toggle:hover { background: var(--color-subtle); }
 .auth-error { margin: 0; padding: 0.65rem 0.85rem; border-radius: 10px; font-size: 0.88rem; background: var(--color-danger-soft); color: var(--color-text); border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent); }
-.auth-submit { border: 0; border-radius: var(--radius-full); background: var(--color-cta); color: var(--color-on-cta); font: inherit; font-size: 0.95rem; font-weight: 650; padding: 0.8rem 1rem; cursor: pointer; transition: filter 0.15s; }
-.auth-submit:hover:not(:disabled) { filter: brightness(1.06); }
-.auth-submit:disabled { opacity: 0.55; cursor: not-allowed; }
-.auth-switch { margin: 0; text-align: center; font-size: 0.88rem; color: var(--color-muted); }
-.auth-switch button { border: 0; background: none; padding: 0; font: inherit; font-weight: 650; color: var(--color-primary); cursor: pointer; }
-.auth-switch button:hover { text-decoration: underline; }
+.signout-error { position: fixed; z-index: 70; left: 50%; bottom: 1rem; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 2rem); box-sizing: border-box; background: var(--color-surface); box-shadow: var(--shadow-sm); }
+/* On phones the rail is a drawer: stay clear of its Sign out button, and never block a retry. */
+@media (max-width: 700px) { .signout-error { bottom: 8.5rem; pointer-events: none; } }
+/* Google's branding rules fix these colors in every theme: developers.google.com/identity/branding-guidelines */
+.auth-google { display: flex; align-items: center; justify-content: center; gap: 0.75rem; min-height: 44px; padding: 0.5rem 1rem; box-sizing: border-box; border: 1px solid #747775; border-radius: var(--radius-full); background: #fff; color: #1f1f1f; font-size: 0.95rem; font-weight: 600; text-decoration: none; }
+.auth-google:hover { background: #f2f2f2; }
 .auth-fine { margin: 0; max-width: 400px; text-align: center; font-size: 0.75rem; color: var(--color-muted); }
 .auth :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
@@ -192,7 +179,6 @@
   .auth-logo-mobile { display: flex; }
   .auth-main { justify-content: flex-start; padding-top: 3rem; }
 }
-@media (prefers-reduced-motion: reduce) { .auth-submit { transition: none; } }
 
 /* Signed-in account row at the bottom of the sidebar */
 .sb-user { display: flex; align-items: center; gap: 0.55rem; margin-top: 0.4rem; padding: 0.55rem 0.5rem 0.2rem; border-top: 1px solid var(--color-border); }

@@ -29,10 +29,10 @@ export function FieldAssistantContent({ context, sharedPlan, onClose, className 
   const [jump, setJump] = useState(false);
   const timestamps = useRef(new Map<string, string>());
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
-  const { messages, sendMessage, status, error, stop, clearError, clearChat: clearSession, regenerate, setFieldContext, httpError, blockedReason } = useScoutSession();
+  const { messages, sendMessage, status, error, stop, clearError, clearChat: clearSession, regenerate, setFieldContext, httpError, blockedReason, accountPending } = useScoutSession();
   useEffect(() => { if (context) setFieldContext({ location: context, plan, requiresPlan: sharedPlan !== undefined }); }, [context, plan, sharedPlan, setFieldContext]);
   const busy = status === "submitted" || status === "streaming";
-  const canSend = !!context && (sharedPlan === undefined || !!sharedPlan) && !loading && configured === true && !busy && !blockedReason;
+  const canSend = !!context && (sharedPlan === undefined || !!sharedPlan) && !loading && configured === true && !busy && !blockedReason && !accountPending;
   useEffect(() => {
     const ctrl = new AbortController(); setStatusFailed(false);
     authFetch("/api/scout/status", { signal: ctrl.signal }).then(async res => {
@@ -115,7 +115,7 @@ export function FieldAssistantContent({ context, sharedPlan, onClose, className 
     </div>
     <footer className="fa-footer">{jump && <button type="button" className="fa-jump" onClick={() => { pinned.current = true; setJump(false); if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }}>{t("Scroll to latest")}</button>}
       <form className="fa-composer" onSubmit={e => { e.preventDefault(); send(input); }}>
-        <textarea ref={inputRef} rows={2} maxLength={4000} value={input} disabled={!context || (sharedPlan !== undefined && !sharedPlan) || loading || configured !== true} aria-label={t("Ask a question about your fields…")} placeholder={t("Ask a question about your fields…")} onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(input); } }} />
+        <textarea ref={inputRef} rows={2} maxLength={4000} value={input} disabled={!context || (sharedPlan !== undefined && !sharedPlan) || loading || accountPending || configured !== true} aria-label={t("Ask a question about your fields…")} placeholder={t("Ask a question about your fields…")} onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(input); } }} />
         {busy ? <button type="button" className="fa-send" aria-label={t("Stop")} onClick={() => void stop()}>■</button> : <button type="submit" className="fa-send" aria-label={t("Send")} disabled={!canSend || !input.trim()}>↑</button>}
       </form><p className="fa-disclaimer">{t("Sprout can make mistakes. Check the numbers in your plan before acting on them.")}</p>
     </footer>

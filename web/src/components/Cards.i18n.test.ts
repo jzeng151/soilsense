@@ -26,7 +26,6 @@ import groundwater from "../../../data/grace-wells-finney.json";
 import savedOpinion from "../../../kansas-crop-rotation/data/app_rotation_advice.json";
 import { ASSUMPTIONS } from "../../../src/engine/plan";
 import { translateKnown } from "../i18n";
-import { AuthPage } from "../pages/AuthPage";
 import { UsdmContext } from "./UsdmContext";
 import { FieldWatchCard } from "./FieldWatchCard";
 import { ResearchNote } from "./ResearchNote";
@@ -113,16 +112,6 @@ describe("Spanish plan and evidence cards", () => {
     expect(translateKnown("es", "Published source disclaimer.")).toBe("Published source disclaimer.");
   });
 
-  it("translates logged-out AuthPage chrome and both account modes", async () => {
-    await render(h(AuthPage, { onSignedIn: () => {} }));
-    expect(container.textContent).toContain("Inicia sesión para planificar tus próximos tres años.");
-    expect(container.textContent).toContain("Correo electrónico");
-    expect(container.querySelector('[aria-label="Mostrar contraseña"]')).toBeTruthy();
-    await act(async () => [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')].find(el => el.textContent === "Crear cuenta")!.click());
-    expect(container.textContent).toContain("Crea tu cuenta");
-    expect(container.querySelector('input[type="password"]')?.getAttribute("placeholder")).toBe("Al menos 8 caracteres");
-    expect(container.textContent).not.toMatch(/Welcome back|Create account|Password|Sign in/);
-  });
   it("translates goals, economics, soil, assumptions, glossary and historical controls", async () => {
     await render(group(h(GoalPicker, { value: ["water_conservation"], water: "rain", onChange: () => {} }), h(EconomicsCard, { plan }), h(SoilBuild, { plan: rotation }), h(IndicatorGuide), h(Glossary), h(PlanAssumptions, { plan: rotation, water: "rain" }), h(DataEvidence, { plan }), h(CropTimingEvidence, { lat: 38, lon: -100 }), h(HistoricalScenarios, { lat: 38, lon: -100 })));
     for (const text of ["Conservación del agua", "Fijación de nitrógeno", "Supuestos de las cifras de margen", "Maíz", "Soja", "Barbecho", "Tolera la sequía", "Evapotranspiración", "no equivale a extracción para riego", "Consulta con tu agrónomo", "Datos y limitaciones", "Fechas estimadas de las etapas del maíz", "Cargar historial de la parcela"]) expect(container.textContent).toContain(text);

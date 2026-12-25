@@ -3,6 +3,7 @@ import { LANGUAGE_LOCALES, type Language } from "../../../src/shared/language";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AIUsagePanel } from "../components/AIUsagePanel";
 import { notifySignedOut } from "../auth";
+import { forgetSettingsDraft, keepSettingsDraft, settingsDraft } from "../settingsDraft";
 
 // ---------- Types mirrored from src/worker/voiceSettings.ts ----------
 
@@ -86,6 +87,7 @@ async function adminFetch<T>(token: string, path: string, init: RequestInit = {}
   });
   const body = (await res.json().catch(() => ({}))) as { error?: string };
   if (res.status === 401) throw new AuthError(body.error ?? "Wrong password.");
+  if (res.status === 403) notifySignedOut(); // Another tab may have switched to an account that is not an admin.
   if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
   return body as T;
 }
@@ -105,7 +107,7 @@ const TOOL_DONE: Record<string, string> = {
 
 type Tab = "instructions" | "tools" | "activity";
 
-export function SettingsPage() {
+export function SettingsPage({ accountId }: { accountId: string }) {
   const { t: tx, text: localize } = useI18n();
   const [token, setToken] = useState(readToken);
   // Only ask for a password if the server says one is required.
@@ -117,6 +119,11 @@ export function SettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const flash = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice((n) => (n === msg ? null : n)), 4000);
+  };
+
   // No Settings password: a 401 means the sign-in session ended, so go back to the normal sign-in screen.
   const logout = useCallback((_msg?: string) => {
     writeToken("");
@@ -127,15 +134,18 @@ export function SettingsPage() {
     async (t: string) => {
       try {
         const c = await adminFetch<VoiceConfig>(t, "/voice-agent");
+        const kept = settingsDraft<VoiceSettings>(accountId);
+        const restore = kept?.basedOn === c.updatedAt;
         setConfig(c);
-        setDraft(c.settings);
+        setDraft(kept && restore ? kept.draft : c.settings);
         setError(null);
+        if (kept) flash(restore ? "Your unsaved changes are back. Save to keep them." : "Settings were changed elsewhere, so your earlier unsaved changes were discarded.");
       } catch (e) {
         if (e instanceof AuthError) logout(e.message);
         else setError((e as Error).message);
       }
     },
-    [logout],
+    [accountId, logout],
   );
 
   useEffect(() => {
@@ -144,10 +154,11 @@ export function SettingsPage() {
 
   const dirty = useMemo(() => Boolean(config && draft && JSON.stringify(config.settings) !== JSON.stringify(draft)), [config, draft]);
 
-  const flash = (msg: string) => {
-    setNotice(msg);
-    setTimeout(() => setNotice((n) => (n === msg ? null : n)), 4000);
-  };
+  useEffect(() => {
+    if (!config || !draft) return;
+    if (dirty) keepSettingsDraft({ accountId, basedOn: config.updatedAt, draft });
+    else forgetSettingsDraft(accountId);
+  }, [accountId, config, draft, dirty]);
 
   const save = async () => {
     if (!draft) return;

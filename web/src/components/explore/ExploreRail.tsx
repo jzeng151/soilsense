@@ -18,7 +18,7 @@ const LINKS = [
 ] as const satisfies readonly { href: string; kind: NavIconKind; label: string }[];
 export type RailHref = (typeof LINKS)[number]["href"] | "#/signin";
 
-/** Signed-in team member (null = public visitor), provided once by the Shell so every rail shows the same account. */
+/** Signed-in user (null = public visitor), provided once by the Shell so every rail shows the same account. */
 export const NavAccountContext = createContext<{ user: User | null; onSignOut: () => void }>({ user: null, onSignOut: () => {} });
 
 export const RAIL_STORAGE_KEY = "soilsense:nav-rail:v1";

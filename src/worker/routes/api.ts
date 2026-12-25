@@ -53,7 +53,7 @@ api.use("*", async (c, next) => {
   await next();
 });
 
-// ---- Accounts: sign up / sign in / sign out, then require a signed-in user for the dashboard's data routes. ----
+// ---- Accounts: Google sign-in and sign out. ----
 api.route("/auth", auth);
 api.route("/docs", docs);
 

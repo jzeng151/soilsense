@@ -70,8 +70,9 @@
   "vars": {
     "AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
     "TWILIO_VALIDATE": "true",
-    "HISTORY_START_YEAR": "1991"
-    // FIELDS_ENABLED is deliberately unset. Opt-in also enables registration and monitoring (docs/FIELDS.md).
+    "HISTORY_START_YEAR": "1991",
+    // Public field outlines, plus My Fields registration and monitoring (docs/FIELDS.md, docs/MULTI-FIELD-WATCH.md).
+    "FIELDS_ENABLED": "on"
   }
   // Secrets (set with `npx wrangler secret put NAME`, or .dev.vars locally):
   //   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER (optional),

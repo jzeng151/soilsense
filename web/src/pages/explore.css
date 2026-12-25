@@ -1,19 +1,9 @@
 .explore-page,
 .demo-page {
-  /* The rail and Sprout float over the map, so overlays are offset by their widths. */
-  --rail-w: 76px;
-  --rail-open-w: 236px;
+  /* The rail and Sprout float over the map, so overlays are offset by their widths. --rail-w comes from
+     components/explore/rail.css and follows the rail's open/minimized toggle, so overlays never sit under it. */
   --rail-clearance: var(--rail-w);
   --assist-w: 0px;
-}
-/* Move map labels out of the expanded rail's footprint without moving the map itself.
-   Keyboard focus uses the same layout as pointer hover. */
-.explore-page:has(.explore-rail:hover),
-.explore-page:has(.explore-rail:focus-within) {
-  --rail-clearance: var(--rail-open-w);
-}
-.explore-page.assistant-open.has-location {
-  --assist-w: 416px;
 }
 .explore-page {
   position: fixed;
@@ -40,101 +30,6 @@
   outline: 3px solid var(--color-on-data);
   outline-offset: 4px;
   box-shadow: 0 0 0 6px var(--color-data);
-}
-.explore-rail {
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: var(--rail-w);
-  z-index: 6;
-  display: flex;
-  align-items: stretch;
-  flex-direction: column;
-  padding: 20px 14px;
-  gap: 8px;
-  overflow: hidden auto;
-  border-right: 1px solid var(--color-border);
-  /* Slightly see-through Canopy; text stays ≥7:1 because the blur keeps the backdrop dark. */
-  background: color-mix(in srgb, var(--color-bg) 86%, transparent);
-  backdrop-filter: blur(14px);
-  transition: width 0.18s ease, box-shadow 0.18s ease;
-}
-/* Hover (pointer) or keyboard focus expands the rail over the map to show each label. */
-.explore-rail:hover,
-.explore-rail:focus-within {
-  width: var(--rail-open-w);
-  box-shadow: var(--shadow-lg);
-}
-.explore-rail a,
-.explore-rail button {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
-  gap: 14px;
-  flex: none;
-  min-height: 46px;
-  width: 100%;
-  padding: 0 11px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  background: transparent;
-  text-decoration: none;
-  font: 500 14px var(--font-sans);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.explore-rail svg {
-  flex: none;
-}
-.explore-rail .er-label {
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-.explore-rail:hover .er-label,
-.explore-rail:focus-within .er-label {
-  opacity: 1;
-}
-.explore-rail .er-code {
-  flex: none;
-  width: 24px;
-  text-align: center;
-  font-weight: 700;
-  font-size: 13px;
-}
-.explore-rail a[aria-current="page"] {
-  background: var(--color-subtle);
-  border-color: var(--color-border-strong);
-}
-/* Outlines must stay inside the clipped rail. */
-.explore-rail :focus-visible {
-  outline-offset: -3px;
-  box-shadow: none;
-}
-.explore-rail a:hover,
-.explore-rail button:hover {
-  background: var(--color-subtle);
-  border-color: var(--color-border);
-}
-.explore-rail svg {
-  width: 24px;
-  height: 24px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.explore-rail .explore-brand {
-  padding: 0 4px;
-  margin-bottom: 20px;
-  font: 600 18px var(--font-display);
-}
-.explore-rail-bottom {
-  margin-top: auto;
-  display: grid;
-  gap: 8px;
 }
 .explore-map-area {
   position: absolute;
@@ -263,7 +158,9 @@
 .explore-location-chip {
   top: 24px;
   left: calc(var(--rail-clearance) + 24px);
-  max-width: calc(100% - var(--rail-w) - var(--assist-w) - 110px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 14px 18px;
   text-align: left;
   font: 600 14px var(--font-sans);
@@ -288,15 +185,19 @@
   font-size: 25px;
   cursor: pointer;
 }
+.explore-map-controls button:focus-visible {
+  outline-offset: -4px;
+}
 .explore-map-controls button:last-child {
   border: 0;
 }
 .explore-layers {
-  bottom: 50px;
+  /* Just above the map credits in the same corner, however many lines they wrap to (--attrib-h from ExploreMap). */
+  bottom: max(50px, calc(var(--attrib-h, 30px) + 20px));
   right: calc(var(--assist-w) + 20px);
   display: flex;
   flex-direction: column-reverse;
-  max-width: 300px;
+  max-width: min(300px, 100% - var(--rail-w) - var(--assist-w) - 12px);
 }
 .explore-layers > button,
 .explore-assistant-toggle {
@@ -310,7 +211,9 @@
   color: inherit;
 }
 .explore-layers section {
-  padding: 18px;
+  max-height: calc(100dvh - var(--attrib-h, 44px) - 100px);
+  overflow: auto;
+  padding: 14px;
   border-bottom: 1px solid var(--color-border);
   font-size: 13px;
 }
@@ -327,7 +230,7 @@
   height: 18px;
 }
 .explore-layers select {
-  max-width: 240px;
+  max-width: min(240px, 100%);
   min-height: 38px;
 }
 .explore-layers p {
@@ -352,6 +255,10 @@
 .explore-page.assistant-open .maplibregl-ctrl-bottom-right {
   right: var(--assist-w);
 }
+/* The expanded attribution wraps leftward from the right edge; stop it at the rail instead of drawing over it. */
+.explore-page .maplibregl-ctrl-bottom-right {
+  max-width: calc(100% - var(--rail-clearance) - var(--assist-w));
+}
 .explore-page .maplibregl-ctrl-bottom-left,
 .explore-page .maplibregl-ctrl-bottom-right,
 .explore-map-notes {
@@ -362,25 +269,12 @@
 }
 .explore-location-chip {
   max-width: calc(100% - var(--rail-clearance) - var(--assist-w) - 110px);
-  overflow-wrap: anywhere;
-}
-@media (max-width: 700px) {
-  .explore-location-chip {
-    max-width: calc(100% - var(--rail-clearance) - 70px);
-  }
 }
 .explore-location-chip,
 .explore-assistant-toggle,
 .explore-map-notes,
 .explore-page .maplibregl-ctrl-bottom-left {
   transition: left 0.18s ease, max-width 0.18s ease;
-}
-/* At narrow widths there isn't space to slide the landing form past an open rail.
-   Keep the form in its normal position; the location chip above still moves. */
-@media (max-width: 700px) {
-  .explore-location-card {
-    left: calc(var(--rail-w) + 10px);
-  }
 }
 .explore-assistant-toggle {
   top: 86px;
@@ -480,7 +374,7 @@
 }
 @media (max-width: 1000px) {
   .explore-page.assistant-open.has-location {
-    --assist-w: 356px;
+    --panel-limit: 356px;
   }
   .explore-location-card {
     right: 4%;
@@ -496,42 +390,34 @@
   }
 }
 @media (max-width: 700px) {
-  .is-globe .explore-layers:not(:has(section)) { display: none; }
-  .explore-page,
-  .demo-page {
-    --rail-w: 56px;
-  }
-  .explore-page.assistant-open.has-location {
-    --assist-w: 0px;
-  }
-  .explore-rail {
-    padding: 14px 6px;
-    gap: 6px;
-  }
-  .explore-rail .explore-brand {
-    margin-bottom: 12px;
-  }
-  .explore-brand img {
-    width: 32px;
-    height: 32px;
-  }
-  .explore-rail a,
-  .explore-rail button {
-    min-height: 40px;
-    padding: 0 9px;
-  }
-  .explore-rail svg {
-    width: 21px;
-    height: 21px;
+  /* Small landscape phones can still fit the two-column landing layout. */
+  @media (width < 540px), (height > 600px) {
+    .is-globe .explore-layers:not(:has(section)) { display: none; }
+    .is-globe .explore-map-area { --phone-footer: calc(62px + var(--attrib-h, 44px)); }
+    .explore-page.is-globe .explore-sky-credit { bottom: var(--attrib-h, 44px); }
+    .explore-page.is-globe .explore-map-area .explore-location-card {
+      bottom: var(--phone-footer);
+    }
+    .is-globe:has(.explore-status) .explore-card-brand { display: none; }
+    .explore-page.is-globe .explore-map-area:has(.explore-status) .explore-location-card {
+      bottom: calc(var(--phone-footer) + 72px);
+    }
+    .is-globe .explore-status {
+      bottom: var(--phone-footer);
+      right: 14px;
+      margin: 0;
+      padding: 6px;
+      line-height: 1.25;
+    }
   }
   .explore-intro {
     top: 28px;
     left: calc(var(--rail-clearance) + 14px);
     right: 20px;
-    max-width: 235px;
+    max-width: min(235px, 100% - var(--rail-w) - 84px);
   }
   .explore-intro h1 {
-    font-size: 26px;
+    font-size: 22px;
   }
   .explore-intro span {
     font-size: 9px;
@@ -559,7 +445,7 @@
   }
   .explore-map-controls {
     right: 12px;
-    top: 150px;
+    top: 14px;
   }
   .has-location .explore-map-controls {
     top: 74px;
@@ -643,6 +529,126 @@
   .explore-intro {
     padding: 10px 12px;
   }
+}
+/* Above the drawer breakpoint the rail can consume nearly a third of the viewport.
+   Give the form its own column; no map button or credit may occupy that column. */
+@media (width > 700px), (min-width: 540px) and (max-height: 600px) {
+  .explore-page.is-globe {
+    --card-w: min(440px, max(260px, 42vw), 100vw - var(--rail-w) - 216px);
+    --legend-w: calc(100vw - var(--rail-w) - var(--card-w) - 36px);
+    --credit-space: max(48px, var(--attrib-h, 44px));
+  }
+  .is-globe .explore-map-area {
+    display: grid;
+    grid-template-columns: var(--legend-w) var(--card-w);
+    grid-template-rows: auto auto 1fr auto;
+    gap: 8px 12px;
+    padding: 12px 12px var(--credit-space) calc(var(--rail-w) + 12px);
+  }
+  .is-globe .explore-intro,
+  .is-globe .explore-map-controls,
+  .is-globe .explore-location-card,
+  .is-globe .explore-status {
+    position: relative;
+    inset: auto;
+    transform: none;
+    justify-self: start;
+  }
+  .is-globe .explore-intro { grid-area: 1 / 1; max-width: min(100%, 440px); }
+  .is-globe .explore-map-controls { grid-area: 2 / 1; grid-auto-flow: column; }
+  .explore-page.is-globe .explore-map-area .explore-location-card {
+    bottom: auto;
+    grid-area: 1 / 2 / 4;
+    align-self: center;
+    width: 100%;
+    max-height: 100%;
+    overflow: auto;
+  }
+  .is-globe .explore-status {
+    grid-area: 4 / 2;
+    max-width: 100%;
+    margin: 0;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .explore-page.is-globe .explore-sky-credit {
+    left: calc(var(--rail-w) + 12px);
+    max-width: var(--legend-w);
+    bottom: var(--credit-space);
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+  .is-globe .explore-layers {
+    right: auto;
+    left: calc(var(--rail-w) + 12px);
+    bottom: calc(var(--credit-space) + 72px);
+    max-width: min(300px, var(--legend-w));
+  }
+  .is-globe .explore-layers section { max-height: calc(100dvh - var(--credit-space) - 140px); }
+}
+@media (max-height: 600px), (max-width: 700px) and (max-height: 700px) {
+  .is-globe .explore-location-card { padding: 10px; }
+  .is-globe .explore-location-card h2 { font-size: 18px; margin-bottom: 4px; }
+  .is-globe .explore-location-card p { font-size: 13px; line-height: 1.25; margin: 0 0 6px; }
+  .is-globe .explore-zip-form input { padding: 6px; }
+  .is-globe .explore-zip-form > label { margin-bottom: 4px; }
+  .is-globe .explore-locate-text { margin-top: 4px; }
+  .is-globe .explore-status { line-height: 1.25; }
+  .is-globe .explore-card-brand,
+  .is-globe .explore-intro span { display: none; }
+  .is-globe .explore-intro { padding: 6px; }
+  .is-globe .explore-intro h1 { font-size: 18px; margin: 0; }
+}
+/* The strip between the rail and a floating workspace may be narrower than a
+   phone. Keep a separate row for the chip, then controls, then Layers/credits. */
+@media (width > 700px) and (max-width: 1400px) {
+  .assistant-open.has-location .explore-location-chip {
+    left: calc(var(--rail-w) + 10px);
+    top: 10px;
+    padding: 8px;
+    font-size: 13px;
+    max-width: calc(100% - var(--rail-w) - var(--assist-w) - 8px);
+  }
+  .assistant-open.has-location .explore-map-controls {
+    right: var(--assist-w);
+    top: 68px;
+  }
+  .assistant-open.has-location .explore-layers { right: var(--assist-w); }
+}
+@media (width > 700px) and (max-height: 540px) {
+  .assistant-open.has-location .explore-map-controls { grid-auto-flow: column; }
+}
+/* Leave the marker and Layers visible even with long credits or a failed ZIP
+   boundary request. Expanded credits remain scrollable at short heights. */
+.has-location .maplibregl-ctrl-attrib-inner {
+  max-height: clamp(20px, 50dvh - 152px, 240px);
+  overflow: auto;
+}
+.explore-page:has(.maplibregl-compact-show) .maplibregl-ctrl-bottom-left { visibility: hidden; }
+@media (width > 700px) {
+  /* Only notices participate in flow. A GPS error can coexist with a missing
+     boundary, so stack them in the space between the pin and Layers. */
+  .has-location .explore-map-area {
+    display: flex;
+    flex-direction: column;
+    justify-content: end;
+    align-items: start;
+    padding: calc(50dvh + 12px) var(--assist-w) calc(var(--attrib-h, 44px) + 64px) calc(var(--rail-w) + 10px);
+  }
+  .has-location .explore-map-notes,
+  .has-location .explore-status {
+    position: relative;
+    inset: auto;
+    max-width: min(440px, 100%);
+    overflow: auto;
+    margin: 0;
+    padding: 3px;
+    font-size: 11px;
+    line-height: 1.25;
+    z-index: 1;
+  }
+  .explore-map-notes p { margin: 0; }
+  .has-location .explore-layers { bottom: calc(var(--attrib-h, 44px) + 8px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .explore-page * {

@@ -361,9 +361,9 @@ select, .ask input { padding: 0.7rem 0.8rem; border: 1px solid var(--line); bord
 .skip-link:focus { top: 0.75rem; }
 .shell-main:focus { outline: none; }
 /* 1.4.11 Non-text Contrast: form-field outlines need 3:1 against the page. */
-:root :is(select, .ask input, .jr-zip input, .st-login input, .set-text, .auth-field input, .sc-composer) { border-color: var(--color-input-border); }
+:root :is(select, .ask input, .jr-zip input, .st-login input, .set-text, .sc-composer) { border-color: var(--color-input-border); }
 /* 2.4.7 Focus Visible: these fields replaced the outline with a faint glow; restore a clear ring. */
-:root :is(.jr-zip input, .set-text, .auth-field input, .ask input, .st-login input, select):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+:root :is(.jr-zip input, .set-text, .ask input, .st-login input, select):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 :root .sc-composer:focus-within { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 /* 2.1.1 Keyboard: show a crosshair while the map has keyboard focus; Enter picks that spot. */
 .map:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }

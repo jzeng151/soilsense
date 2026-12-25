@@ -1,122 +1,111 @@
-// Email + password auth primitives, built on Web Crypto so they run in Workers with no dependencies.
+// Accounts and sessions. People prove who they are with Google (lib/google.ts); there are no passwords.
 //
-// Passwords: PBKDF2-SHA256, 100,000 iterations (the Workers runtime maximum), 16-byte random salt.
-//   Stored as "pbkdf2$<iterations>$<salt b64>$<hash b64>" so the cost can be raised later.
 // Sessions: a 32-byte random token lives only in an HttpOnly cookie. D1 stores its SHA-256 hash,
-//   so a leaked database cannot be used to log in.
+//   so a leaked database cannot be used to sign in.
 
 import type { Context } from "hono";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { getCookie, setCookie } from "hono/cookie";
 import type { Env } from "../env";
+import type { GoogleIdentity } from "./google";
 
 export const SESSION_COOKIE = "ss_session";
 export const SESSION_DAYS = 30;
-const PBKDF2_ITERATIONS = 100_000;
-const enc = new TextEncoder();
 
 export interface User {
   id: string;
   email: string;
+  /** Google runs this mailbox, so the address still belongs to this person. */
+  emailTrusted: boolean;
   createdAt: number;
 }
 
-// ---------- encoding ----------
+// ---------- tokens ----------
 
-function toB64(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s);
-}
-function fromB64(s: string): Uint8Array {
-  const bin = atob(s);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
 function toB64Url(bytes: Uint8Array): string {
-  return toB64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function randomBytes(n: number): Uint8Array {
-  const b = new Uint8Array(n);
-  crypto.getRandomValues(b);
-  return b;
+export function randomToken(): string {
+  return toB64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
-function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
-  return diff === 0;
+export async function sha256B64Url(s: string): Promise<string> {
+  return toB64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
 }
 
-// ---------- passwords ----------
+// ---------- accounts ----------
 
-async function pbkdf2(password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256);
-  return new Uint8Array(bits);
+/** This email already belongs to a different Google account. */
+export class EmailConflict extends Error {
+  override message = "Email already belongs to another Google account";
 }
 
-export async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(16);
-  const hash = await pbkdf2(password, salt, PBKDF2_ITERATIONS);
-  return `pbkdf2$${PBKDF2_ITERATIONS}$${toB64(salt)}$${toB64(hash)}`;
+/** Find, link or create the account for a verified Google identity, and return its ID. */
+export async function accountForGoogle(db: D1Database, { sub, email, emailTrusted }: GoogleIdentity): Promise<string> {
+  const trusted = emailTrusted ? 1 : 0;
+  const bySub = () => db.prepare("SELECT id FROM users WHERE google_sub = ?1").bind(sub).first<{ id: string }>();
+  const known = await bySub();
+  if (known) {
+    await updateEmail(db, known.id, email, trusted);
+    return known.id;
+  }
+
+  // An account from the old password form. Nobody ever verified its email, so whoever made it loses access:
+  // userForToken only accepts sessions opened by the account's Google ID.
+  const linked = await db
+    .prepare("UPDATE users SET google_sub = ?1, email_trusted = ?2, password_hash = '' WHERE email = ?3 AND google_sub IS NULL RETURNING id")
+    .bind(sub, trusted, email)
+    .first<{ id: string }>();
+  if (linked) return linked.id;
+
+  const created = await db
+    .prepare("INSERT INTO users (id, email, password_hash, created_at, google_sub, email_trusted) VALUES (?1, ?2, '', ?3, ?4, ?5) ON CONFLICT DO NOTHING RETURNING id")
+    .bind(crypto.randomUUID(), email, Date.now(), sub, trusted)
+    .first<{ id: string }>();
+  // Nothing inserted: either this person's other tab just created the account, or the email is taken.
+  const id = created?.id ?? (await bySub())?.id;
+  if (!id) throw new EmailConflict();
+  return id;
 }
 
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const [scheme, iter, salt, hash] = stored.split("$");
-  const iterations = Number(iter);
-  if (scheme !== "pbkdf2" || !Number.isInteger(iterations) || iterations < 1 || !salt || !hash) return false;
-  const got = await pbkdf2(password, fromB64(salt), iterations);
-  return timingSafeEqual(got, fromB64(hash));
+async function updateEmail(db: D1Database, id: string, email: string, trusted: number): Promise<void> {
+  try {
+    await db.batch([
+      // An unverified signup must not hold on to an address Google says is this person's.
+      db.prepare("DELETE FROM users WHERE email = ?1 AND google_sub IS NULL").bind(email),
+      db.prepare("UPDATE users SET email = ?1, email_trusted = ?2 WHERE id = ?3").bind(email, trusted, id),
+    ]);
+  } catch (err) {
+    if (!/UNIQUE/i.test(String(err))) throw err;
+    // Google no longer gives this person the address we have on file, so it must not keep granting team access.
+    await db.prepare("UPDATE users SET email_trusted = 0 WHERE id = ?1").bind(id).run();
+    throw new EmailConflict();
+  }
 }
 
-/** Spend the same time as a real check when the email doesn't exist, so login timing doesn't reveal accounts. */
-const DUMMY_HASH = "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-export async function burnPasswordCheck(password: string): Promise<void> {
-  await verifyPassword(password, DUMMY_HASH);
-}
-
-// ---------- validation ----------
-
-export function normalizeEmail(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
-  const email = raw.trim().toLowerCase();
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
-  return email;
-}
-
-export const PASSWORD_MIN = 8;
-export const PASSWORD_MAX = 128;
-export function passwordProblem(raw: unknown): string | null {
-  if (typeof raw !== "string") return "Enter a password.";
-  if (raw.length < PASSWORD_MIN) return `Use at least ${PASSWORD_MIN} characters for your password.`;
-  if (raw.length > PASSWORD_MAX) return `Use at most ${PASSWORD_MAX} characters for your password.`;
-  return null;
+/** Team members who may use Settings: the comma-separated ADMIN_EMAILS. Nobody, if it is not set.
+ *  An address at another provider can change hands while the old owner's Google account keeps it, so it does not count. */
+export function isAdmin(env: Env, user: User): boolean {
+  return user.emailTrusted && (env.ADMIN_EMAILS ?? "").split(",").some((email) => email.trim().toLowerCase() === user.email.toLowerCase());
 }
 
 // ---------- sessions ----------
 
-async function sha256B64Url(s: string): Promise<string> {
-  return toB64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))));
-}
-
-export async function createSession(db: D1Database, userId: string): Promise<{ token: string; expiresAt: number }> {
-  const token = toB64Url(randomBytes(32));
+export async function createSession(db: D1Database, userId: string, googleSub: string): Promise<{ token: string; expiresAt: number }> {
+  const token = randomToken();
   const now = Date.now();
   const expiresAt = now + SESSION_DAYS * 86_400_000;
   await db.batch([
-    db.prepare("DELETE FROM sessions WHERE user_id = ?1 AND expires_at < ?2").bind(userId, now),
-    db.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)").bind(await sha256B64Url(token), userId, now, expiresAt),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?1 AND (expires_at < ?2 OR google_sub IS NULL)").bind(userId, now),
+    db.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, google_sub) VALUES (?1, ?2, ?3, ?4, ?5)").bind(await sha256B64Url(token), userId, now, expiresAt, googleSub),
   ]);
   return { token, expiresAt };
 }
 
 export async function userForToken(db: D1Database, token: string): Promise<User | null> {
   const row = await db
-    .prepare("SELECT u.id, u.email, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?1 AND s.expires_at > ?2")
+    .prepare("SELECT u.id, u.email, u.email_trusted, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id AND u.google_sub = s.google_sub WHERE s.id = ?1 AND s.expires_at > ?2")
     .bind(await sha256B64Url(token), Date.now())
-    .first<{ id: string; email: string; created_at: number }>();
-  return row ? { id: row.id, email: row.email, createdAt: row.created_at } : null;
+    .first<{ id: string; email: string; email_trusted: number; created_at: number }>();
+  return row ? { id: row.id, email: row.email, emailTrusted: row.email_trusted === 1, createdAt: row.created_at } : null;
 }
 
 export async function deleteSession(db: D1Database, token: string): Promise<void> {
@@ -125,20 +114,15 @@ export async function deleteSession(db: D1Database, token: string): Promise<void
 
 // ---------- cookies ----------
 
-const isHttps = (c: Context) => new URL(c.req.url).protocol === "https:";
+export const isHttps = (c: Context) => new URL(c.req.url).protocol === "https:";
 
+/** There is no matching "clear": sign-out ends the session in D1, which makes the cookie useless. Clearing it too
+ *  would let a slow sign-out in one tab wipe the cookie of a newer sign-in in another. */
 export function setSessionCookie(c: Context, token: string, expiresAt: number) {
-  setCookie(c, SESSION_COOKIE, token, {
-    httpOnly: true,
-    secure: isHttps(c),
-    sameSite: "Lax",
-    path: "/",
-    expires: new Date(expiresAt),
-  });
-}
-
-export function clearSessionCookie(c: Context) {
-  deleteCookie(c, SESSION_COOKIE, { path: "/", secure: isHttps(c) });
+  const options = { secure: isHttps(c), sameSite: "Lax", path: "/", expires: new Date(expiresAt) } as const;
+  setCookie(c, SESSION_COOKIE, token, { ...options, httpOnly: true });
+  // Readable by the page, and grants nothing: if the session check fails, it should wait rather than assume a visitor.
+  setCookie(c, "ss_signed_in", "1", options);
 }
 
 export function sessionToken(c: Context): string | undefined {

@@ -30,6 +30,13 @@ export interface Env {
   PLAN_START_YEAR?: string;
   HISTORY_START_YEAR?: string;
   ADMIN_TOKEN?: string;
+  /** Comma-separated Google emails that may use Settings and read call logs. Unset: nobody can by signing in. */
+  ADMIN_EMAILS?: string;
+  /** Sign in with Google (docs/ACCOUNTS.md). Sign-in is unavailable unless both are set. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  /** The one public address registered with Google. Sign-in started on another one (www, http) moves here first. */
+  SITE_ORIGIN?: string;
   /** Google Gemini API key for the Scout chat agent. */
   GEMINI_API_KEY?: string;
   /** Optional Gemini model override (default gemini-3.8-flash). */

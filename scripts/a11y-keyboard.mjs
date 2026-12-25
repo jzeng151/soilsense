@@ -61,7 +61,7 @@ async function checkSkip(page, route, copy) {
 
 async function checkSignIn(page) {
   await page.goto(`${base}/#/signin`);
-  await page.locator('.auth-form').waitFor();
+  await page.locator('.auth-google').waitFor();
   const links = await page.locator('nav:visible [aria-current="page"]').evaluateAll(links => links.map(a => a.hash));
   assert.deepEqual(links, ['#/signin'], 'Sign-in is the sole current link');
 }

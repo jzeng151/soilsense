@@ -4,7 +4,8 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true },
+  // Query strings stay out of logs: Google's sign-in callback carries a one-time code in one.
+  "observability": { "enabled": true, "redact_query_string": true },
 
   // Dashboard (built by `npm run build:web`) is served as static assets.
   // API and Twilio webhooks always run in the Worker first.
@@ -68,6 +69,8 @@
   "vectorize": [{ "binding": "RESEARCH_INDEX", "index_name": "soilsense-research-v1" }],
 
   "vars": {
+    // Google sign-in only works on this exact address (docs/ACCOUNTS.md). Change it if you deploy elsewhere.
+    "SITE_ORIGIN": "https://soilsense.earth",
     "AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
     "TWILIO_VALIDATE": "true",
     "HISTORY_START_YEAR": "1991"
@@ -77,5 +80,6 @@
   //   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER (optional),
   //   NASS_API_KEY (optional, USDA Quick Stats), PUBLIC_BASE_URL (optional),
   //   ADMIN_TOKEN (optional, protects GET /api/logs)
+  //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ADMIN_EMAILS (accounts and Settings: docs/ACCOUNTS.md)
   //   GEMINI_API_KEY (Scout chat agent), GEMINI_MODEL (optional)
 }

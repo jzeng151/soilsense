@@ -13,5 +13,9 @@ TWILIO_VALIDATE=false
 GEMINI_API_KEY=
 # Optional model override
 GEMINI_MODEL=gemini-3.8-flash
+# Optional: Sign in with Google, and who may open Settings (docs/ACCOUNTS.md)
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+ADMIN_EMAILS=
 # Optional: OpenET key (free, https://etdata.org) to check the water model against measured field water use
 OPENET_API_KEY=

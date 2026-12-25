@@ -15,6 +15,8 @@ type Session = ReturnType<typeof useChat> & {
   openChat: (id: string) => void; deleteChat: (id: string) => void;
   setFieldContext: (context: FieldContext) => void; httpError: number;
   blockedReason: "plan-required" | "archived-plan" | null;
+  /** Still finding out who is signed in, so whose history a message belongs in. Nothing can be sent yet. */
+  accountPending: boolean;
 };
 const Context = createContext<Session | null>(null);
 export const useOptionalScoutSession = () => useContext(Context);
@@ -30,11 +32,11 @@ function loadActive(owner: string): { id: string; field?: FieldContext } {
 }
 
 /** Account-keyed, above the route split: only this owner calls useChat, never a view. */
-export function ScoutSessionProvider({ ownerId, children }: { ownerId: string; children: ReactNode }) {
+export function ScoutSessionProvider({ ownerId, accountPending = false, children }: { ownerId: string; accountPending?: boolean; children: ReactNode }) {
   // Also enforce isolation when a caller forgets to key the provider on account changes.
-  return <AccountSession key={ownerId} ownerId={ownerId}>{children}</AccountSession>;
+  return <AccountSession key={ownerId} ownerId={ownerId} accountPending={accountPending}>{children}</AccountSession>;
 }
-function AccountSession({ ownerId, children }: { ownerId: string; children: ReactNode }) {
+function AccountSession({ ownerId, accountPending, children }: { ownerId: string; accountPending: boolean; children: ReactNode }) {
   const [chats, setChats] = useState(() => loadChats(ownerId));
   const [saved] = useState(() => loadActive(ownerId));
   const [activeId, setActiveId] = useState(saved.id);
@@ -58,7 +60,7 @@ function AccountSession({ ownerId, children }: { ownerId: string; children: Reac
     });
   };
   return <LiveSession id={activeId} initialMessages={chats.find(c => c.id === activeId)?.messages ?? []}
-    field={field} save={save} controls={{ chats, activeId, setFieldContext: updateFieldContext,
+    field={field} save={save} controls={{ chats, activeId, accountPending, setFieldContext: updateFieldContext,
       blockedReason: field.requiresPlan && !field.plan ? "plan-required" : chats.find(c => c.id === activeId)?.contextKey && chats.find(c => c.id === activeId)?.contextKey !== fieldKey(field) ? "archived-plan" : null,
       newChat: () => setActiveId(newChatId()), openChat: setActiveId,
       // Clear removes the saved conversation too; a late token cannot resurrect it.
@@ -68,10 +70,10 @@ function AccountSession({ ownerId, children }: { ownerId: string; children: Reac
 }
 function LiveSession({ id, initialMessages, field, save, controls, children }: {
   id: string; initialMessages: UIMessage[]; field: FieldContext; save: (messages: UIMessage[]) => void;
-  controls: Pick<Session, "chats" | "activeId" | "setFieldContext" | "newChat" | "openChat" | "clearChat" | "deleteChat" | "blockedReason">; children: ReactNode;
+  controls: Pick<Session, "chats" | "activeId" | "setFieldContext" | "newChat" | "openChat" | "clearChat" | "deleteChat" | "blockedReason" | "accountPending">; children: ReactNode;
 }) {
   const { language } = useI18n();
-  const latest = useRef({ field, language, blockedReason: controls.blockedReason }); latest.current = { field, language, blockedReason: controls.blockedReason };
+  const latest = useRef({ field, language, blocked: false }); latest.current = { field, language, blocked: controls.accountPending || !!controls.blockedReason };
   const [httpError, setHttpError] = useState(0);
   useEffect(() => { setHttpError(0); }, [id]);
   // Stable transport, fresh language/context for EVERY send and retry. No stale useChat closure.
@@ -91,7 +93,7 @@ function LiveSession({ id, initialMessages, field, save, controls, children }: {
   useEffect(() => { saveRef.current(chat.messages); }, [chat.messages]);
   // AI SDK owns cancellation when id changes or this account owner unmounts.
   // Do not key this provider by id: New/Clear must not remount the Explore map.
-  const sendMessage: Session["sendMessage"] = (...args) => latest.current.blockedReason ? Promise.resolve() : chat.sendMessage(...args);
-  const regenerate: Session["regenerate"] = (...args) => latest.current.blockedReason ? Promise.resolve() : chat.regenerate(...args);
+  const sendMessage: Session["sendMessage"] = (...args) => latest.current.blocked ? Promise.resolve() : chat.sendMessage(...args);
+  const regenerate: Session["regenerate"] = (...args) => latest.current.blocked ? Promise.resolve() : chat.regenerate(...args);
   return <Context.Provider value={{ ...chat, ...controls, sendMessage, regenerate, httpError }}>{children}</Context.Provider>;
 }

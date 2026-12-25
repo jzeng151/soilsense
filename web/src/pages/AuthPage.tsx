@@ -1,63 +1,29 @@
 import { useI18n } from "../i18n";
-import { useState, type FormEvent } from "react";
-import { signIn, signUp, type User } from "../auth";
+import { GOOGLE_SIGN_IN_URL } from "../auth";
 import { LogoMark } from "../components/Logo";
 import { Sprout } from "../components/Sprout";
+import { hasSettingsDraft } from "../settingsDraft";
 
-type Mode = "signin" | "signup";
+/** Why Google sent the visitor back without signing them in (`#/signin?error=…`, set by routes/auth.ts). */
+const ERRORS = new Map([
+  ["cancelled", "Sign-in was cancelled."],
+  ["conflict", "This email is already linked to a different Google account."],
+  ["unavailable", "Sign-in isn't set up on this site yet."],
+]);
+/** What the callback put in the address. */
+export function signInResult(): { error: string | null; next?: "settings" } {
+  const hash = window.location.hash;
+  if (!hash.startsWith("#/signin")) return { error: null };
+  const query = new URLSearchParams(hash.split("?")[1]);
+  const code = query.get("error");
+  return {
+    error: code === null ? null : ERRORS.get(code) ?? "Google sign-in didn't work. Try again.",
+    next: query.get("next") === "settings" ? "settings" : undefined,
+  };
+}
 
-const COPY: Record<Mode, { title: string; lead: string; submit: string; busy: string; switchText: string; switchCta: string }> = {
-  signin: {
-    title: "Welcome back",
-    lead: "Sign in to plan your next three years.",
-    submit: "Sign in",
-    busy: "Signing in…",
-    switchText: "New to Soil Sense?",
-    switchCta: "Create an account",
-  },
-  signup: {
-    title: "Create your account",
-    lead: "Free for farmers, advisors and extension agents.",
-    submit: "Create account",
-    busy: "Creating account…",
-    switchText: "Already have an account?",
-    switchCta: "Sign in",
-  },
-};
-
-export function AuthPage({ onSignedIn }: { onSignedIn: (u: User) => void }) {
+export function AuthPage({ next, error, signedInAs }: { next?: "settings"; error: string | null; signedInAs?: string }) {
   const { text: localize } = useI18n();
-  const [mode, setMode] = useState<Mode>("signin");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPw, setShowPw] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const t = COPY[mode];
-
-  const switchMode = (m: Mode) => {
-    setMode(m);
-    setError(null);
-  };
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (busy) return;
-    setError(null);
-    if (mode === "signup" && password.length < 8) {
-      setError("Use at least 8 characters for your password.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const user = mode === "signin" ? await signIn(email, password) : await signUp(email, password);
-      onSignedIn(user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong. Try again.");
-      setBusy(false);
-    }
-  };
-
   return (
     <div className="auth">
       <aside className="auth-brand">
@@ -77,77 +43,44 @@ export function AuthPage({ onSignedIn }: { onSignedIn: (u: User) => void }) {
             <span>Soil Sense</span>
           </div>
 
-          <div className="auth-tabs" role="tablist" aria-label={localize("Account")}>
-            <button type="button" role="tab" aria-selected={mode === "signin"} className={mode === "signin" ? "on" : ""} onClick={() => switchMode("signin")}>
-              {localize("Sign in")}
-            </button>
-            <button type="button" role="tab" aria-selected={mode === "signup"} className={mode === "signup" ? "on" : ""} onClick={() => switchMode("signup")}>
-              {localize("Create account")}
-            </button>
-          </div>
-
           <header className="auth-head">
-            <h1>{localize(t.title)}</h1>
-            <p>{localize(t.lead)}</p>
+            <h1>{localize("Sign in")}</h1>
+            <p>{localize("You don't need an account to plan a field or chat with Sprout.")}</p>
           </header>
 
-          <form className="auth-form" onSubmit={submit} noValidate>
-            <label className="auth-field" htmlFor="auth-email">
-              <span>{localize("Email")}</span>
-              <input
-                id="auth-email"
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                placeholder="you@farm.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                autoFocus
-              />
-            </label>
+          {error && (
+            <p className="auth-error" role="alert">
+              {localize(error)}
+            </p>
+          )}
 
-            <label className="auth-field" htmlFor="auth-password">
-              <span>{localize("Password")}</span>
-              <div className="auth-pw">
-                <input
-                  id="auth-password"
-                  type={showPw ? "text" : "password"}
-                  autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                  placeholder={localize(mode === "signup" ? "At least 8 characters" : "Your password")}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={mode === "signup" ? 8 : undefined}
-                  maxLength={128}
-                />
-                <button type="button" className="auth-pw-toggle" onClick={() => setShowPw((s) => !s)} aria-pressed={showPw} aria-label={localize(showPw ? "Hide password" : "Show password")}>
-                  {localize(showPw ? "Hide" : "Show")}
-                </button>
-              </div>
-              {mode === "signup" && <small>{localize("Use 8 or more characters. A short phrase is easy to remember.")}</small>}
-            </label>
+          {next === "settings" && hasSettingsDraft() && <p className="auth-fine" role="status">{localize("Sign in again to get back to your unsaved Settings changes.")}</p>}
+          {signedInAs && <p className="auth-fine">{localize("Still signed in:")} {signedInAs}</p>}
 
-            {error && (
-              <p className="auth-error" role="alert">
-                {localize(error)}
-              </p>
-            )}
-
-            <button type="submit" className="auth-submit" disabled={busy || !email || !password}>
-              {localize(busy ? t.busy : t.submit)}
-            </button>
-          </form>
-
-          <p className="auth-switch">
-            {localize(t.switchText)}{" "}
-            <button type="button" onClick={() => switchMode(mode === "signin" ? "signup" : "signin")}>
-              {localize(t.switchCta)}
-            </button>
-          </p>
+          {/* A plain link: the Worker redirects to Google and back, so no Google script runs on our pages. */}
+          <a className="auth-google" href={next ? `${GOOGLE_SIGN_IN_URL}?next=${next}` : GOOGLE_SIGN_IN_URL}>
+            <img src="/images/google-g.png" alt="" width={20} height={20} />
+            <span>{localize("Continue with Google")}</span>
+          </a>
         </div>
+        <p className="auth-fine">{localize("We store your email address and Google account ID. We can't see your Gmail, contacts or files.")}</p>
         <p className="auth-fine">{localize("Built on NASA and USDA data.")}</p>
       </main>
     </div>
+  );
+}
+
+/** Settings edits the live phone agent, so an ordinary account cannot open it. */
+export function TeamOnlyPage() {
+  const { text: localize } = useI18n();
+  return (
+    <main className="auth-main">
+      <div className="auth-card">
+        <header className="auth-head">
+          <h1>{localize("Settings")}</h1>
+          <p>{localize("Only the Soil Sense team can use Settings.")}</p>
+        </header>
+      </div>
+    </main>
   );
 }

@@ -14,8 +14,9 @@ import { ScoutPage } from "./pages/ScoutPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
 import { LivePage } from "./pages/LivePage";
-import { AuthPage } from "./pages/AuthPage";
-import { getMe, SIGNED_OUT_EVENT, signOut, type User } from "./auth";
+import { AuthPage, signInResult, TeamOnlyPage } from "./pages/AuthPage";
+import type { User } from "./auth";
+import { useSession } from "./session";
 
 export type Route = "planner" | "scout" | "live" | "sources" | "how-it-works" | "settings" | "signin" | "explore" | "demo";
 type WorkspaceRoute = Route | "admin/docs";
@@ -41,34 +42,17 @@ const routeFromHash = (): WorkspaceRoute => {
 
 /**
  * The app opens straight away for everyone: no account needed for the planner, Scout or Sources.
- * A team member can sign in (sidebar link) to reach Settings, which edits the live phone agent.
+ * Anyone can sign in with Google; only team admins can open Settings, which edits the live phone agent.
  */
 export function Shell() {
-  const [user, setUser] = useState<User | null>(null);
-
-  // Quietly pick up an existing team session; if the check fails, just stay a public visitor.
-  useEffect(() => {
-    getMe()
-      .then(setUser)
-      .catch(() => setUser(null));
-  }, []);
-
-  // A 401 (expired team session) simply returns to public mode.
-  useEffect(() => {
-    const onSignedOut = () => setUser(null);
-    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
-    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
-  }, []);
+  const { user, signOut, signOutFailed } = useSession();
 
   return (
-    <LanguageProvider><NavRailProvider><ScoutSessionProvider ownerId={user?.id ?? GUEST_ID}><Workspace
+    <LanguageProvider><NavRailProvider><ScoutSessionProvider ownerId={user?.id ?? GUEST_ID} accountPending={user === undefined}><Workspace
       key={user?.id ?? GUEST_ID}
       user={user}
-      onSignedIn={setUser}
-      onSignOut={async () => {
-        await signOut();
-        setUser(null);
-      }}
+      signOutFailed={signOutFailed}
+      onSignOut={signOut}
     /></ScoutSessionProvider></NavRailProvider></LanguageProvider>
   );
 }
@@ -84,9 +68,11 @@ function skipNavigation() {
   content.addEventListener("blur", () => stops.forEach(el => el.removeAttribute("tabindex")), { once: true });
 }
 
-function Workspace({ user, onSignedIn, onSignOut }: { user: User | null; onSignedIn: (u: User) => void; onSignOut: () => void }) {
-  const { t: tx } = useI18n();
+function Workspace({ user, signOutFailed, onSignOut }: { user: User | null | undefined; signOutFailed: boolean; onSignOut: () => void }) {
+  const { t: tx, text: localize } = useI18n();
   const [route, setRoute] = useState<WorkspaceRoute>(routeFromHash);
+  // Read together with the route, so the two never describe different addresses.
+  const [signIn, setSignIn] = useState(signInResult);
   const [exploreVisited, setExploreVisited] = useState(route === "explore");
   useEffect(() => { if (route === "explore") setExploreVisited(true); }, [route]);
   const [exploreLanding, setExploreLanding] = useState(false);
@@ -107,7 +93,10 @@ function Workspace({ user, onSignedIn, onSignOut }: { user: User | null; onSigne
     const onHash = () => {
       const redirect = landingRedirect(window.location.hash, exploreLanding);
       if (redirect) window.location.hash = redirect;
-      else setRoute(routeFromHash());
+      else {
+        setRoute(routeFromHash());
+        setSignIn(signInResult());
+      }
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
@@ -118,13 +107,15 @@ function Workspace({ user, onSignedIn, onSignOut }: { user: User | null; onSigne
     const hash = r === "planner" ? "#/field-watch" : `#/${r}`;
     if (window.location.hash !== hash) window.location.hash = hash;
   }, []);
-  const account = useMemo(() => ({ user, onSignOut }), [user, onSignOut]);
+  useEffect(() => { if (user && route === "signin" && !signIn.error) go("planner"); }, [user, route, signIn.error, go]);
+  const account = useMemo(() => ({ user: user ?? null, onSignOut }), [user, onSignOut]);
 
   return (
     <NavAccountContext.Provider value={account}>
     <a className="skip-link" href="#content" onClick={(e) => { e.preventDefault(); skipNavigation(); }}>
       {tx("Skip to main content")}
     </a>
+    {signOutFailed && <p className="auth-error signout-error" role="alert">{localize("Couldn't sign you out. Check your connection and try again.")}</p>}
     {/* Keep the selected field, exact plan and active tab when opening full chat. */}
     {(exploreVisited || route === "explore") && <div hidden={route !== "explore"}>
       <Suspense fallback={<main aria-busy="true">Soil Sense…</main>}><ExplorePage active={route === "explore"} /></Suspense>
@@ -137,7 +128,8 @@ function Workspace({ user, onSignedIn, onSignOut }: { user: User | null; onSigne
         {route === "admin/docs" ? (
           <DocsAdmin />
         ) : route === "scout" ? (
-          <ScoutPage key={activeId} />
+          // Wait to learn whose chats to open; typing here would be lost, or saved for the wrong person.
+          user === undefined ? <main aria-busy="true">Soil Sense…</main> : <ScoutPage key={activeId} />
         ) : route === "live" ? (
           <LivePage />
         ) : route === "how-it-works" ? (
@@ -145,16 +137,17 @@ function Workspace({ user, onSignedIn, onSignOut }: { user: User | null; onSigne
         ) : route === "sources" ? (
           <SourcesPage />
         ) : route === "settings" || route === "signin" ? (
-          user && route === "settings" ? (
-            <SettingsPage />
+          user === undefined ? (
+            <main aria-busy="true">Soil Sense…</main>
+          ) : !user ? (
+            <AuthPage error={signIn.error} next={route === "settings" ? "settings" : signIn.next} />
+          ) : route === "signin" ? (
+            // Switching accounts failed: say so, and whose account is still open.
+            signIn.error ? <AuthPage error={signIn.error} next={signIn.next} signedInAs={user.email} /> : null
+          ) : user.isAdmin ? (
+            <SettingsPage accountId={user.id} />
           ) : (
-            // Settings changes the live phone agent, so it needs a team account.
-            <AuthPage
-              onSignedIn={(u) => {
-                onSignedIn(u);
-                if (route === "signin") go("planner");
-              }}
-            />
+            <TeamOnlyPage />
           )
         ) : (
           <FieldWatchPage />

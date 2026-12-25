@@ -148,6 +148,10 @@ bash scripts/setup-research-index.sh
 # Creates soilsense-research-v1 and its required crop/corpus metadata indexes.
 npm run db:migrate:remote
 npx wrangler secret put ADMIN_TOKEN
+# Google sign-in and Settings access (docs/ACCOUNTS.md):
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+npx wrangler secret put ADMIN_EMAILS
 # If using the phone line:
 npx wrangler secret put TWILIO_ACCOUNT_SID
 npx wrangler secret put TWILIO_AUTH_TOKEN
@@ -185,8 +189,8 @@ Main route definitions: [index.ts](src/worker/index.ts) and [routes/](src/worker
 | GET | `/api/usdm/category`, `/timeline`, `/replay` (under `/api/usdm`) | County FIPS/date or year-window regional drought context. |
 | GET / POST | `/api/historical-scenarios`, `/api/crop-timing`, `/api/wind-screen`, `/api/economics-assumptions` | GET historical exposure, corn timing and economic audit (`state`); POST coordinates and rotation calendars to wind screen. |
 | GET / POST | `/api/docs`, `/api/docs/:docId`, `/upload`, `/from-url`, `/:docId/review` (under `/api/docs`) | GET list/details; POST upload/URL/review requires admin bearer. Acceptance is not completed indexing. |
-| POST / GET | `/api/auth/signup`, `/login`, `/logout`, `/me` (under `/api/auth`) | POST session operations; GET current user. Not Auth0. |
-| GET / PUT / POST | `/api/admin/*` | Protected voice settings, call history, live-demo controls and `/api/admin/ai-usage` (admin bearer). See [admin routes](src/worker/routes/admin.ts). |
+| GET / POST | `/api/auth/google`, `/google/callback`, `/me`, `/logout` (under `/api/auth`) | GET Google sign-in redirect, its callback and the current user; POST logout. See [accounts](docs/ACCOUNTS.md). |
+| GET / PUT / POST | `/api/admin/*` | Protected voice settings, call history, live-demo controls (admin bearer, or a signed-in team email in `ADMIN_EMAILS`) and `/api/admin/ai-usage` (admin bearer only). See [admin routes](src/worker/routes/admin.ts). |
 | GET | `/api/logs`, `/api/live/status`, `/api/live/events`, `/api/live/ws` | Plan/call logs (set `ADMIN_TOKEN`), live-mode status/events and WebSocket. |
 | POST / GET | `/voice/*`, `/voice-agent` | POST signed Twilio webhooks; GET ConversationRelay WebSocket. |
 

@@ -2,7 +2,7 @@
 import { dap4Constraint, parseDap4 } from "./dap4";
 import type { Env } from "../env";
 import { cached, putCached } from "../lib/cache";
-import { cachedWindow, imergTtlSeconds } from "./cache-policy";
+import { cachedSubset, imergTtlSeconds } from "./cache-policy";
 
 export type Stream = "final" | "late";
 export const PRODUCTS = {
@@ -168,7 +168,7 @@ export async function retrieveSubset(env: Pick<Env, "EARTHDATA_TOKEN" | "DB">, l
   const key = `imerg:V07:${stream === "late" ? "dap4-qa3" : "dap4-qa2"}:${stream}:${grid.key}:${start}:${end}`;
   const pendingKey = force ? `refresh:${key}` : key;
   if (pending.has(pendingKey)) return pending.get(pendingKey)!;
-  const run = cachedWindow(env.DB, key, stream, force, async () => {
+  const run = cachedSubset(env.DB, key, stream, force, async () => {
     if (!env.EARTHDATA_TOKEN) throw new Error("Optional IMERG unavailable: EARTHDATA_TOKEN is not configured");
     const q = new URLSearchParams({ short_name: product.shortName, version: "07", temporal: `${start}T00:00:00Z,${end}T23:59:59Z`, page_size: "20", sort_key: "start_date" });
     const cmr = JSON.parse(await text(`https://cmr.earthdata.nasa.gov/search/granules.json?${q}`, undefined, fetcher)) as { feed?: { entry?: { time_start?: string; time_end?: string; producer_granule_id?: string; updated?: string; links?: { href?: string; title?: string; inherited?: boolean }[] }[] } };

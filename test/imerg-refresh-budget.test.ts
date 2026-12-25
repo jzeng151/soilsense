@@ -12,7 +12,7 @@ import { clearMemoryCache } from "../src/worker/lib/cache";
 vi.mock("../src/worker/imerg/dap4", () => ({
   dap4Constraint: () => "point",
   parseDap4: (data: Uint8Array, date: string, _grid: unknown, sourceUrl: string, revision: string) =>
-    ({ date, mm: data[0], count: 48, sourceUrl, revision }),
+    ({ date, mm: data[0] ?? null, count: 48, sourceUrl, revision }),
 }));
 const field = WATCHED_FIELDS[0]!;
 const now = Date.UTC(2026, 10, 16, 12);
@@ -126,4 +126,112 @@ it("force-refresh failure keeps the old deadline, not a fresh hour", async () =>
   expect(await (await readLate(env, end)).json()).toMatchObject({ imergMm: 14 });
   vi.setSystemTime(now + 3600_000);
   expect(await (await readLate(env, end)).json()).toMatchObject({ state: "unavailable" });
+});
+
+it.each(["POWER", "IMERG"] as const)("a refresh missing a %s day keeps complete Late evidence until it expires, then recovers", async source => {
+  const { env, end, network, sql, statements } = setup("late");
+  const respond = network.getMockImplementation()!;
+  const day = end.replaceAll("-", "");
+  let incomplete = false;
+  network.mockImplementation(async (input, init) => {
+    const url = String(input);
+    // The mocked parser reads the first byte as mm; an empty body is a day without a value.
+    if (incomplete && source === "IMERG" && url.includes(".dap?") && url.includes(day)) return new Response(new Uint8Array([]));
+    if (!url.includes("power.larc")) return respond(input, init);
+    const values = Object.fromEntries(days(shift(end, -13), end).map(d => [d.replaceAll("-", ""), 2]));
+    if (incomplete && source === "POWER") delete values[day];
+    return Response.json({ header: { fill_value: -999 }, parameters: { PRECTOTCORR: { units: "mm/day" } }, properties: { parameter: { PRECTOTCORR: values } } });
+  });
+  const read = async () => { clearMemoryCache(); return (await readLate(env, end)).json(); };
+  await warmComparison(env, field, end, "late");
+  const complete = await read();
+  expect(complete).toMatchObject({ imergMm: 14, powerMm: 28, differenceMm: -14 });
+
+  incomplete = true;
+  vi.setSystemTime(now + 35 * 60_000);
+  const before = statements();
+  expect(await refreshImergEvidence(env)).toMatchObject({ status: "failed", field: field.id, stream: "late", error: expect.stringContaining("incomplete") });
+  expect(statements() - before).toBeLessThanOrEqual(50);
+  expect(await read()).toEqual(complete);
+  expect(sql.prepare("SELECT expires_at FROM cache WHERE key = ?").get(failureKey({ field, end, stream: "late" }))?.expires_at).toBe(now + 50 * 60_000);
+
+  // Retention does not extend the old evidence. Once it expires, partial evidence is better than none.
+  vi.setSystemTime(now + 3600_000);
+  expect(await read()).toMatchObject({ state: "unavailable" });
+  expect(await refreshImergEvidence(env)).toMatchObject({ status: "refreshed", stream: "late" });
+  expect(await read()).toMatchObject({ state: "available", [source === "POWER" ? "powerMm" : "imergMm"]: null, differenceMm: null });
+
+  // Filling the gap is an improvement, so it replaces the partial copy.
+  incomplete = false;
+  vi.setSystemTime(now + 95 * 60_000);
+  expect(await refreshImergEvidence(env)).toMatchObject({ status: "refreshed", stream: "late" });
+  expect(await read()).toMatchObject({ imergMm: 28, powerMm: 28, differenceMm: 0 });
+});
+
+const powerDays = (end: string, missingLast = false) => Response.json({
+  header: { fill_value: -999 }, parameters: { PRECTOTCORR: { units: "mm/day" } },
+  properties: { parameter: { PRECTOTCORR: Object.fromEntries(days(shift(end, -13), end).map(d => [d.replaceAll("-", ""), missingLast && d === end ? -999 : 2])) } },
+});
+
+it.each(["manual", "scheduled"] as const)("a delayed incomplete %s refresh cannot replace a complete one published meanwhile", async kind => {
+  const { env, end, network } = setup("late");
+  const respond = network.getMockImplementation()!;
+  let release!: (response: Response) => void;
+  const held = new Promise<Response>(resolve => { release = resolve; });
+  let requested!: () => void;
+  const waiting = new Promise<void>(resolve => { requested = resolve; });
+  let calls = 0;
+  network.mockImplementation(async (input, init) => {
+    if (!String(input).includes("power.larc")) return respond(input, init);
+    if (calls++) return powerDays(end);
+    requested();
+    return held;
+  });
+  const delayed = warmComparison(env, field, end, "late", { force: kind === "scheduled" }).catch((err: unknown) => err);
+  await waiting;
+  await warmComparison(env, field, end, "late", { force: true });
+  release(powerDays(end, true));
+  const result = await delayed;
+  if (kind === "manual") expect(result).toMatchObject({ powerMm: 28, differenceMm: -14 });
+  else expect(String(result)).toContain("incomplete");
+  expect(await (await readLate(env, end)).json()).toMatchObject({ powerMm: 28, differenceMm: -14 });
+});
+
+it("a failed comparison read does not let an incomplete refresh through", async () => {
+  const { env, end, network } = setup("late");
+  const respond = network.getMockImplementation()!;
+  let missing = false;
+  network.mockImplementation(async (input, init) => String(input).includes("power.larc") ? powerDays(end, missing) : respond(input, init));
+  await warmComparison(env, field, end, "late");
+  missing = true;
+  vi.setSystemTime(now + 35 * 60_000);
+  const prepare = env.DB.prepare.bind(env.DB);
+  const failing = { prepare: (query: string) => {
+    if (query.startsWith("SELECT value, expires_at FROM cache")) throw new Error("D1 read failed");
+    return prepare(query);
+  } } as unknown as D1Database;
+  expect(await refreshImergEvidence({ ...env, DB: failing })).toMatchObject({ status: "failed", stream: "late" });
+  expect(await (await readLate(env, end)).json()).toMatchObject({ powerMm: 28, differenceMm: -14 });
+});
+
+it("publishes partial evidence when only a fuller subset, not a comparison, was saved", async () => {
+  const { env, end, network } = setup("late", true);
+  expect(await refreshImergEvidence(env)).toMatchObject({ status: "failed", stream: "late" });
+  const respond = network.getMockImplementation()!;
+  network.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.includes("power.larc")) return powerDays(end);
+    return url.includes(".dap?") && url.includes(end.replaceAll("-", "")) ? new Response(new Uint8Array([])) : respond(input, init);
+  });
+  vi.setSystemTime(now + 16 * 60_000);
+  expect(await refreshImergEvidence(env)).toMatchObject({ status: "refreshed", stream: "late" });
+  expect(await (await readLate(env, end)).json()).toMatchObject({ imergMm: null, powerMm: 28 });
+});
+
+it("replaces a corrupt comparison instead of protecting it", async () => {
+  const { env, end, sql } = setup("late");
+  await warmComparison(env, field, end, "late");
+  sql.prepare("UPDATE cache SET value = 'bad' WHERE key = ?").run(comparisonKey(field.id, end, "late"));
+  await warmComparison(env, field, end, "late", { force: true });
+  expect(await (await readLate(env, end)).json()).toMatchObject({ imergMm: 14 });
 });

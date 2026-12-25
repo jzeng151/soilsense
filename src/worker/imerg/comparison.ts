@@ -1,5 +1,6 @@
 import type { Env } from "../env";
-import { cachedWindow } from "./cache-policy";
+import { cached } from "../lib/cache";
+import { imergTtlSeconds, publishComparison, readWindow } from "./cache-policy";
 import { retrieveSubset, shift, days, TIME_NOTE, type Subset, type Stream } from "./client";
 export interface Comparison {
   state: "available";
@@ -21,9 +22,19 @@ export function compare(imerg: Subset, power: Comparison["power"]): Comparison {
 export const comparisonKey = (field: string, end: string, stream: Stream) => `imerg-comparison:V07:${stream === "late" ? "qa2" : "qa1"}:${stream}:${field}:${end}`;
 /** Refresh Late from source; Final retains its historical subset and day caches. */
 export async function warmComparison(env: Env, f: { id: string; lat: number; lon: number }, end: string, stream: Stream, opts: { force?: boolean } = {}): Promise<Comparison> {
-  const force = opts.force === true;
-  return cachedWindow(env.DB, comparisonKey(f.id, end, stream), stream, force,
-    () => computeComparison(env, f, end, stream, force && stream === "late"));
+  const force = opts.force === true, key = comparisonKey(f.id, end, stream);
+  const load = () => computeComparison(env, f, end, stream, force && stream === "late");
+  if (!env.DB) return (await cached(undefined, key, imergTtlSeconds(stream), load)).value;
+  if (!force) {
+    const hit = await readWindow<Comparison>(env.DB, key, stream);
+    if (hit) return hit;
+  }
+  const value = await load();
+  if (await publishComparison(env.DB, key, stream, value)) return value;
+  // An overlapping refresh can publish a fuller window while a manual warm is still loading.
+  const kept = force ? null : await readWindow<Comparison>(env.DB, key, stream);
+  if (kept) return kept;
+  throw new Error("Refresh was incomplete; kept the current comparison");
 }
 async function computeComparison(env: Env, f: { id: string; lat: number; lon: number }, end: string, stream: Stream, refreshPoints: boolean): Promise<Comparison> {
   const start = shift(end, -13), dates = days(start, end);

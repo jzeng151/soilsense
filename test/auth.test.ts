@@ -165,6 +165,17 @@ describe("returning from Google", () => {
     expect(await me(newer)).toMatchObject({ email: "neighbor@example.com" });
   });
 
+  it("does not claim to have signed out when it cannot end the session", async () => {
+    const { session } = await signIn();
+    const db = env.DB;
+    env.DB = undefined;
+    const out = () => app.request(`${SITE}/api/auth/logout`, { method: "POST", headers: { Cookie: session } }, env, ctx);
+    expect((await out()).status).toBe(503);
+    env.DB = db;
+    expect((await out()).status).toBe(200);
+    expect(await me(session)).toBeNull();
+  });
+
   it("leaves a readable hint that says only that someone signed in", async () => {
     const { res } = await signIn();
     const hint = cookies(res).find((c) => c.startsWith("ss_signed_in="))!;

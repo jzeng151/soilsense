@@ -33,7 +33,7 @@ export async function getMe(): Promise<User | null> {
   return data.user;
 }
 
-/** Throws if the session may still be open: only the Worker can clear the HttpOnly cookie. */
+/** Throws if the session may still be open: only the Worker can end it. */
 export async function signOut(): Promise<void> {
   const res = await fetch("/api/auth/logout", { method: "POST" });
   if (!res.ok) throw new Error(`Sign-out failed (${res.status})`);

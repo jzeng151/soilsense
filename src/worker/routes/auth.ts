@@ -91,7 +91,10 @@ auth.get("/google/callback", async (c) => {
 
 auth.post("/logout", async (c) => {
   const token = sessionToken(c);
-  if (token && c.env.DB) await deleteSession(c.env.DB, token);
+  if (token) {
+    if (!c.env.DB) return c.json({ error: "Couldn't sign out. Try again." }, 503);
+    await deleteSession(c.env.DB, token);
+  }
   return c.json({ ok: true });
 });
 

@@ -174,7 +174,7 @@ describe("another tab changes the account", () => {
     expect(vi.mocked(fetch).mock.calls.length).toBe(calls);
     expect(settings()).toBe(page);
     await act(async () => signOutButton()!.click());
-    await vi.waitFor(() => expect(heard).toEqual(["a", null]));
+    await vi.waitFor(() => expect(heard).toEqual(["a", { signedOut: "a" }]));
     listener.close();
   });
 });
@@ -206,6 +206,8 @@ it("shows the newer account if another tab signed in while this sign-out was slo
   await act(async () => signOutButton()!.click());
   await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
   expect(document.querySelector('button[title="neighbor@example.com"]')).not.toBeNull();
+  // Names who left, so a tab already showing the newer account ignores it.
+  expect(heard).toContainEqual({ signedOut: "a" });
   expect(heard).not.toContain(null);
   listener.close();
 });
@@ -236,6 +238,73 @@ it("goes where a signed-in user asks after a failed account switch", async () =>
   await act(async () => { window.location.hash = "#/settings"; window.dispatchEvent(new Event("hashchange")); });
   expect(window.location.hash).toBe("#/settings");
   expect(content().querySelector(".settings")).not.toBeNull();
+});
+
+describe("a sign-out followed by a failed check", () => {
+  const chatBox = () => content().querySelector("textarea");
+  const tick = () => act(async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); });
+  const fail = () => {
+    const normal = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input) === "/api/auth/me" ? new Response("", { status: 503 }) : normal(input, init));
+    return () => vi.mocked(fetch).mockImplementation(normal);
+  };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    document.cookie = "ss_signed_in=1; Path=/";
+    account = lead;
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("hides that account's chats in other tabs, which recover by themselves", async () => {
+    await open("#/scout");
+    expect(chatBox()).not.toBeNull();
+    const recover = fail();
+    const other = new BroadcastChannel("soilsense:account");
+    other.postMessage({ signedOut: "a" });
+    await tick();
+    expect(chatBox()).toBeNull();
+    recover();
+    account = null;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(chatBox()).not.toBeNull();
+    expect(signOutButton()).toBeNull();
+    other.close();
+  });
+
+  it("does not open the signed-out chats here while a newer account may be signed in", async () => {
+    await open("#/scout");
+    const recover = fail();
+    await act(async () => signOutButton()!.click());
+    await tick();
+    expect(chatBox()).toBeNull();
+    recover();
+    account = neighbor;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(chatBox()).not.toBeNull();
+    expect(document.querySelector('button[title="neighbor@example.com"]')).not.toBeNull();
+  });
+
+  it("leaves a tab alone if it shows someone else", async () => {
+    await open("#/scout");
+    const box = chatBox(), calls = vi.mocked(fetch).mock.calls.length;
+    const other = new BroadcastChannel("soilsense:account");
+    other.postMessage({ signedOut: "someone-else" });
+    await tick();
+    expect(chatBox()).toBe(box);
+    expect(vi.mocked(fetch).mock.calls.length).toBe(calls);
+    other.close();
+  });
+
+  it("keeps checking after a failed check even when the account looks known", async () => {
+    await open("#/settings");
+    const recover = fail();
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(content().querySelector(".settings")).not.toBeNull();
+    recover();
+    account = neighbor;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(content().querySelector(".settings")).toBeNull();
+  });
 });
 
 describe("before the app knows who is signed in", () => {

@@ -50,7 +50,7 @@ Settings edits the live phone agent and shows call logs. Only emails in `ADMIN_E
 
 ## How it works
 
-`/api/auth/google` redirects to Google with a one-time `state`, `nonce` and PKCE challenge, whose secrets wait in a 10-minute HttpOnly cookie. `/api/auth/google/callback` checks them, exchanges the code directly with Google and checks the ID token's issuer, audience, expiry, nonce and verified email. Google's tokens are then discarded. Sessions last 30 days; D1 stores only a hash of the session token.
+`/api/auth/google` redirects to Google with a one-time `state`, `nonce` and PKCE challenge, whose secrets wait in a 10-minute HttpOnly cookie. `/api/auth/google/callback` checks them, exchanges the code directly with Google and checks the ID token's issuer, audience, expiry, nonce and verified email. Google's tokens are then discarded. Sessions last 30 days; D1 stores only a hash of the session token. Signing out deletes that row, which makes the browser's cookie useless; the cookie itself stays until it expires. A second cookie, `ss_signed_in=1`, tells the page that someone may be signed in, so it waits when the session check fails. It grants nothing.
 
 Signing out or switching accounts in one tab normally updates the others straight away, and at the latest when you return to them. If sign-out can't reach the server, the app says so and you stay signed in.
 

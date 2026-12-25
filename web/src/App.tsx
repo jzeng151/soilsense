@@ -17,7 +17,7 @@ import { PricePanel, type PriceDraft } from "./components/PricePanel";
 import { PriceRobustnessCard } from "./components/PriceRobustnessCard";
 
 import { Glossary, Definition } from "./components/Glossary";
-import { askQuestion, fetchField, fetchPlan } from "./api";
+import { askQuestion, fetchField, fetchPlan as fetchPlanResponse } from "./api";
 import { DataEvidence, DecisionNotice, evidenceText } from "./components/DataEvidence";
 import { PlanAssumptions } from "./components/PlanAssumptions";
 import { DEMO_FARMS, MapPicker } from "./components/MapPicker";
@@ -28,6 +28,7 @@ import { SecondOpinion } from "./components/SecondOpinion";
 import { CROP_COLORS, PlanRow, TopPlan } from "./components/PlanCard";
 import { LogoMark } from "./components/Logo";
 import { Sprout } from "./components/Sprout";
+import { PrismCrosscheck } from "./components/PrismCrosscheck";
 
 import { VegetationCard } from "./components/VegetationCard";
 
@@ -224,6 +225,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
   const {prices,valid:pricesValid} = priceDraft;
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
+  const [prismPoint, setPrismPoint] = useState<Pick<PlanRequest, "lat" | "lon"> | null>(null);
   const [loadingStep, setLoadingStep] = useState(0);
   const [error, setError] = useState<TranslationKey | null>(null);
   const [measurements, setMeasurements] = useState<Pick<PlanRequest, "soilTest" | "yieldRecords">>({});
@@ -372,6 +374,12 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
     setLoadingStep(0);
     setError(null);
     go("plan");
+    // The final request may use a field centroid, and a cached response may
+    // describe a nearby point across an IMERG cell boundary. Keep both intact.
+    const fetchPlan = (request: PlanRequest, signal: AbortSignal) => {
+      setPrismPoint({ lat: request.lat, lon: request.lon });
+      return fetchPlanResponse(request, signal);
+    };
     planAbort.current?.abort();
     const ctrl = new AbortController();
     planAbort.current = ctrl;
@@ -767,6 +775,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
                 <SensorFitCard fields={selectedFields} plan={plan} />
                 <UsdmContext plan={plan} />
                 <WindScreenCard plan={plan} />
+                {prismPoint && <PrismCrosscheck key={`prism:${prismPoint.lat}:${prismPoint.lon}`} lat={prismPoint.lat} lon={prismPoint.lon} />}
                 <EconomicsCard plan={plan} />
                 <VegetationCard plan={plan} />
                 <SmapCard plan={plan} />
@@ -884,8 +893,8 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
                 </details>
 
                 {/* stretch: data evidence */}
-                <CropTimingEvidence key={`${plan.request.lat}:${plan.request.lon}`} lat={plan.request.lat} lon={plan.request.lon} />
-                <HistoricalScenarios key={`${plan.request.lat}:${plan.request.lon}`} lat={plan.request.lat} lon={plan.request.lon} />
+                <CropTimingEvidence key={`timing:${plan.request.lat}:${plan.request.lon}`} lat={plan.request.lat} lon={plan.request.lon} />
+                <HistoricalScenarios key={`historical:${plan.request.lat}:${plan.request.lon}`} lat={plan.request.lat} lon={plan.request.lon} />
                 {/* /stretch: data evidence */}
 
                 <form className="jr-card ask" onSubmit={ask}>

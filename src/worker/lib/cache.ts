@@ -64,6 +64,21 @@ function remember(key: string, value: string, expires: number): void {
   memory.set(key, { value, expires });
 }
 
+/** Reuse a validated input at its original deadline; never replace a live entry. */
+export function rememberMemoryIfMissing(key: string, serialized: string, deadline: number): void {
+  const now = Date.now();
+  if (deadline > now && (memory.get(key)?.expires ?? 0) <= now) remember(key, serialized, deadline);
+}
+
+/** Bound only the value we inspected; a concurrent load may already have replaced it. */
+export function limitMemoryExpiry(key: string, expected: unknown, deadline: number): void {
+  const entry = memory.get(key);
+  if (!entry || deadline >= entry.expires) return;
+  if (JSON.stringify(JSON.parse(entry.value)) !== JSON.stringify(expected)) return;
+  if (deadline <= Date.now()) memory.delete(key);
+  else entry.expires = deadline;
+}
+
 export function clearMemoryCache(): void {
   memory.clear();
 }

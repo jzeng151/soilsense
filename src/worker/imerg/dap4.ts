@@ -30,7 +30,7 @@ function crc32(bytes: Uint8Array): number {
  for (const b of bytes) { c ^= b; for (let i = 0; i < 8; i++) c = (c >>> 1) ^ ((c & 1) ? 0xedb88320 : 0); }
  return (c ^ 0xffffffff) >>> 0;
 }
-export function parseDap4(bytes: Uint8Array, date: string, grid: Grid, sourceUrl: string, revision: string): Observation {
+export function parseDap4(bytes: Uint8Array, date: string, grid: Grid, sourceUrl: string, revision: string): Observation & { acquiredAtMs?: number } {
  if (bytes.length > 256000) throw new Error("DAP4 subset too large");
  let at = 0, xml = "", little = false, ended = false;
  const chunks: Uint8Array[] = [];
@@ -73,5 +73,8 @@ export function parseDap4(bytes: Uint8Array, date: string, grid: Grid, sourceUrl
  // Metadata is decimal text; compare in Float32 space, not exact decimal equality.
  const mm = Math.fround(value) === Math.fround(fill) || count !== 48 ? null : value;
  if (mm !== null && (!Number.isFinite(mm) || mm < 0 || mm > 2000)) throw new Error("Invalid precipitation range");
- return { date, mm, count, sourceUrl, revision };
+ // Stamp Final points once, after validation and before either the day or
+ // the window is cached. Reassembling a window is not another acquisition.
+ const point = { date, mm, count, sourceUrl, revision };
+ return sourceUrl.includes("/GPM_3IMERGDF.07/") ? { ...point, acquiredAtMs: Date.now() } : point;
 }

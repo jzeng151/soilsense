@@ -66,6 +66,27 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 async function render(children: ReactNode) { await act(async () => root.render(h(LanguageProvider, { children }))); }
 const group = (...children: ReactNode[]) => h(Fragment, null, ...children);
 
+describe("USDA insurance evidence", () => {
+  it.each([
+    ["en", "drought or heat", "hail", "freeze or cold"],
+    ["es", "sequía o calor", "granizo", "heladas o frío"],
+    ["ko", "가뭄 또는 고온", "우박", "동결 또는 추위"],
+  ] as const)("renders the actual loss causes in %s without rewriting unknown data", async (lang, drought, hail, cold) => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+    const replay = { ...plan.droughtReplays![0]!, insurance: ["drought or heat", "drought or heat", "hail"].map(cause => ({ crop: validation.crop, cropName: validation.cropName, cause })) };
+    const harvest = {
+      ...validation, worstYears: [{ year: 2020, actualPct: -30, modeledPct: -5, cause: "freeze or cold" }],
+      missesExplained: { missed: 2, otherCauses: 2, causes: ["2020: hail", "2021: Unmapped cause"] },
+    };
+    await render(group(h(DroughtReplay, { replays: [replay] }), h(HarvestCheck, { validation: [harvest], planCrops: ["sorghum"], place: "Finney County" })));
+    const insurance = container.querySelector(".wi-replay")!.textContent!;
+    expect(insurance.split(drought)).toHaveLength(2);
+    expect(insurance).toContain(`${hail} (USDA RMA)`);
+    expect(container.querySelector(".vd-causes")!.textContent).toContain(`2020 (${cold})`);
+    expect(container.querySelector(".vd-note")!.textContent).toContain(`2020: ${hail}, 2021: Unmapped cause`);
+  });
+});
+
 describe("Spanish plan and evidence cards", () => {
   it("translates every known wind protection rule while preserving English and unfamiliar explanations", () => {
     const cases = [

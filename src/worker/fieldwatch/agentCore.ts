@@ -8,6 +8,7 @@
 import type { DistrictOutlook } from "../../shared/districtOutlook";
 import type { FieldResearchNote } from "../../shared/fieldResearch";
 import { researchNoteFor } from "./researchNote";
+import { REPLAY_PRESETS } from "../../shared/fieldWatchReplay";
 import type { Env } from "../env";
 import { watchMemory, writeFieldMemory } from "../fieldMemory";
 import { RULE_TEXT, RULE_VERSION, THRESHOLDS, evaluateField, isoDate, type DayMap, type KansasSignal, type WatchMetrics, type WatchReason, type WatchStatus } from "./rule";
@@ -15,10 +16,7 @@ import { defaultDeps, loadDistrictOutlook, sourcesFor, type FieldWatchDeps, type
 
 export const CHECK_DELAY_SECONDS = 45;
 
-/** The only replay windows the public demo accepts (each is the 14 days ending on `windowEnd`). */
-export const REPLAY_PRESETS = [
-  { id: "jun-2022", windowEnd: "2022-06-27", label: "Late June 2022 (14 days to Jun 27, 2022)" },
-] as const;
+export { REPLAY_PRESETS };
 export type ReplayId = (typeof REPLAY_PRESETS)[number]["id"];
 
 /** live/replay: asked for by a visitor. weekly: the enabled weekly check. window: a crop stress window opening. */

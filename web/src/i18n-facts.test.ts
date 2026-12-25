@@ -4,7 +4,74 @@ import { ASSUMPTIONS, buildPlan } from "../../src/engine/plan";
 import type { PlanInputs } from "../../src/engine/plan";
 import { parsePower, type PowerResponse } from "../../src/engine/climate";
 import { CDL_NAMES } from "../../src/engine/crops";
-import { factText } from "./i18n-facts";
+import { ROOTWORM_SOURCE } from "../../src/engine/pestNotes";
+import { LOSS_WORDS } from "../../src/engine/validate";
+import { factText, lossCauseText, reasonText } from "./i18n-facts";
+
+describe("planner reason display", () => {
+  const rma = JSON.parse(readFileSync(new URL("../public/data/rma/19.json", import.meta.url), "utf8"));
+  const story: PlanInputs = {
+    now: new Date("2026-11-15T15:00:00Z"), planStartYear: 2027,
+    request: { lat: 42.0563, lon: -93.495, irrigated: false, priority: "balanced", recentCrops: ["corn"] },
+    climate: parsePower(JSON.parse(readFileSync(new URL("../../test/fixtures/power-story-county-ia.json", import.meta.url), "utf8"))),
+    county: { countyFips: "19169", countyName: "Story County", stateCode: "IA", stateName: "Iowa" },
+    losses: { ...rma, crops: rma.counties["169"], firstYear: Math.min(...rma.years), lastYear: Math.max(...rma.years) },
+    soil: { available: true, source: "Test profile", mapUnitName: "Survey unit, well drained, 0 to 2 percent slopes", drainageClass: "Poorly drained", ph: 5.1 },
+    cropHistory: { available: true, source: "Test history", years: [
+      { year: 2024, crop: "soybean", cdlName: "Soybeans", cdlCode: 5 },
+      { year: 2025, crop: "corn", cdlName: "Corn", cdlCode: 1 },
+    ] },
+  };
+  const plan = buildPlan(story);
+  it.each(["es", "ko"] as const)("translates the complete Story County corn list in %s, retaining raw trends, units, source passages and caveats", language => {
+    const before = structuredClone(plan.facts);
+    const rendered = plan.facts.map(f => reasonText(f, language, plan));
+    for (const [index, fact] of plan.facts.entries()) {
+      const text = rendered[index]!;
+      expect(text, fact.id).not.toBe(fact.text);
+      if (language === "ko") expect(text, fact.id).toMatch(/[가-힣]/);
+      if (fact.id.startsWith("trend-")) {
+        for (const token of fact.text.match(/[+−-]?\d+(?:\.\d+)? (?:°F·days|°F|%|in)|p = [\d.]+|1991/g) ?? []) expect(text).toContain(token);
+      } else {
+        expect(reasonText(fact, "en", plan)).toBe(fact.text);
+        for (const token of fact.text.match(/[+−]?\$?\d+(?:\.\d+)?%?|NASA|lb\/acre/g) ?? []) expect(text).toContain(token);
+      }
+    }
+    const all = rendered.join(" ");
+    expect(all).toContain(story.soil.mapUnitName);
+    expect(all).toContain("Story County");
+    expect(all).toContain(language === "es" ? "seguro agrícola" : "보험금");
+    expect(all).toContain(language === "es" ? "encalado" : "석회");
+    for (const quote of [ROOTWORM_SOURCE.benefit, ROOTWORM_SOURCE.volunteer, ROOTWORM_SOURCE.history]) expect(all).toContain(quote);
+    expect(all).toContain(language === "es" ? "no se asigna ningún beneficio numérico" : "수치상의 이익을 점수에 반영하지 않습니다");
+    expect(plan.facts).toEqual(before);
+  });
+
+  it.each(["en", "es", "ko"] as const)("does not rewrite unrecognized or quoted material in %s", language => {
+    for (const fact of plan.facts) {
+      for (const text of [`Provider: ${fact.text}`, `${fact.text} Further observations (p = 0.05).`, `“${fact.text}”`]) {
+        expect(reasonText({ ...fact, text }, language, plan), fact.id).toBe(text);
+      }
+      expect(reasonText({ ...fact, id: "research-quotation" }, language, plan)).toBe(fact.text);
+    }
+  });
+
+  it.each(["es", "ko"] as const)("keeps farmer values and localizes all optional goal and price reasons in %s", language => {
+    for (const [water, ...goals] of [["rain", "water_conservation", "erosion_control"], ["limited", "organic_matter", "nitrogen_fixation"], ["full", "forage_market", "water_conservation"]] as const) {
+      const withInputs = buildPlan({ ...story, request: { ...story.request, water, language, goals, prices: { corn: 5.25, alfalfa: 123.45 },
+        soilTest: { texture: "sandy_loam" }, yieldRecords: [{ crop: "sorghum", year: 2024, value: 70, unit: "bu/acre" }] } });
+      const facts = withInputs.facts.filter(f => /^(goal-|farmer-)/.test(f.id));
+      expect(facts.filter(f => f.id.startsWith("goal-"))).toHaveLength(2);
+      for (const fact of facts) {
+        const text = reasonText(fact, language, withInputs);
+        expect(text, fact.id).not.toMatch(/unchanged priority score|using your price|sandy_loam|Grain sorghum/);
+        if (fact.id.startsWith("goal-")) expect(text).toContain(language === "es" ? "puntuación de prioridad" : "우선순위 점수");
+        if (language === "ko") expect(text).toMatch(/[가-힣]/);
+        for (const token of fact.text.match(/[+-]?\d+(?:\.\d+)?%?|\$\/bu|\$\/US short ton|in\/yr|lb N\/acre|cm\/cm|USDA/g) ?? []) expect(text).toContain(token);
+      }
+    }
+  });
+});
 
 describe("Korean deterministic reason facts", () => {
   it.each([
@@ -30,15 +97,10 @@ describe("Korean deterministic reason facts", () => {
       .toBe(`${korean}: 1991년 이후 뚜렷한 변화 없음.`);
   });
 
-  it("handles the actual App.plain transformations", () => {
-    const plain = (value: string) => value
-      .replace(/\s*\([^)]*\bp\s*[=<]\s*[\d.]+[^)]*\)/g, "")
-      .replace(/no statistically clear change/gi, "no clear change")
-      .replace(/Growing degree days \(May–Sep\)/g, "Growing-season warmth (May–Sep)")
-      .replace(/°F·days/g, "heat units");
-    expect(factText(plain("Growing degree days (May–Sep) is rising: +52.3 °F·days per decade since 1991 (statistically significant, p = 0.002)."), "ko"))
+  it("still recognizes the legacy plain-language trend shapes", () => {
+    expect(factText("Growing-season warmth (May–Sep) is rising: +52.3 heat units per decade since 1991.", "ko"))
       .toBe("생육기 온열량(5–9월): 1991년 이후 10년마다 +52.3 heat units 증가.");
-    expect(factText(plain("Growing-season rain (May–Sep): no statistically clear change since 1991 (-0.02 in per decade, p = 0.78)."), "ko"))
+    expect(factText("Growing-season rain (May–Sep): no clear change since 1991.", "ko"))
       .toBe("생육기 강수량(5–9월): 1991년 이후 뚜렷한 변화 없음.");
   });
 
@@ -87,6 +149,18 @@ describe("Korean deterministic reason facts", () => {
   ])("translates insured loss cause %s", (cause, korean) => {
     expect(factText(`Since 1991, crop insurance in Finney County, KS paid for corn losses mostly because of ${cause} (67% of payouts, in 19 years).`, "ko"))
       .toBe(`1991년 이후 Finney County, KS에서 옥수수 손실에 지급된 작물 보험금의 주원인은 ${korean}(보험금의 67%, 19년)입니다.`);
+  });
+
+  it("covers every engine loss name, retaining years and unfamiliar source text", () => {
+    for (const cause of Object.values(LOSS_WORDS)) {
+      expect(lossCauseText(cause, "en")).toBe(cause);
+      for (const language of ["es", "ko"] as const) {
+        const translated = lossCauseText(cause, language);
+        expect(translated).not.toBe(cause);
+        expect(lossCauseText(`2022: ${cause}`, language)).toBe(`2022: ${translated}`);
+        expect(lossCauseText(`Provider: ${cause}`, language)).toBe(`Provider: ${cause}`);
+      }
+    }
   });
 
   it("handles two insured loss causes and the unnamed county", () => {

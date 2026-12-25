@@ -42,7 +42,7 @@ export function TrendChart({ ind }: { ind: ClimateIndicator }) {
   let hi = Math.max(...ys);
   if (hi === lo) hi = lo + 1;
   const padY = (hi - lo) * 0.12;
-  lo = Math.max(0, lo - padY);
+  lo = lo < 0 ? lo - padY : Math.max(0, lo - padY);
   hi = hi + padY;
   const X = (x: number) => PAD.l + ((x - x0) / Math.max(1, x1 - x0)) * (W - PAD.l - PAD.r);
   const Y = (y: number) => H - PAD.b - ((y - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
@@ -54,7 +54,7 @@ export function TrendChart({ ind }: { ind: ClimateIndicator }) {
   return (
     <figure className="trend">
       <figcaption>
-        <span className="trend-title">{localize(ind.label)}</span>
+        <span className="trend-title">{localize(ind.label)} · {ind.unit === "in" ? tx("inches") : localize(ind.unit)}</span>
         <span className={`badge badge-${tone}`}>{trendText(ind, language)}</span>
       </figcaption>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={describe(ind, language)}>

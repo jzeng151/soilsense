@@ -4,7 +4,14 @@ import { FieldAssistantContent } from "./FieldAssistantContent";
 import { ScoutSessionProvider, useOptionalScoutSession } from "../../ScoutSession";
 
 export interface FieldAssistantContext { label: string; lat: number; lon: number; zip?: string; selectedFieldIds?: string[] }
-export interface FieldAssistantPanelProps { context: FieldAssistantContext | null; onClose?: () => void; className?: string; sharedPlan?: PlanResponse | null }
+export interface FieldAssistantPanelProps {
+  context: FieldAssistantContext | null;
+  /** Translated location text must not change the saved conversation key. */
+  displayLabel?: string;
+  onClose?: () => void;
+  className?: string;
+  sharedPlan?: PlanResponse | null;
+}
 
 export function FieldAssistantPanel(props: FieldAssistantPanelProps): JSX.Element {
   const session = useOptionalScoutSession();

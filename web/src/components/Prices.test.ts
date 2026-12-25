@@ -19,6 +19,28 @@ afterEach(async()=>{await act(async()=>root.unmount());container.remove();localS
 function Harness(){const [draft,setDraft]=useState<PriceDraft>({values:{},prices:{},valid:true});return h(PricePanel,{value:draft,onChange:setDraft});}
 async function input(selector:string,value:string){await act(async()=>{const el=container.querySelector(selector) as HTMLInputElement;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(el,value);el.dispatchEvent(new Event("input",{bubbles:true}));});}
 describe("farmer price and yearly economics UI",()=>{
+ it.each([["en", "decimal point"], ["es", "punto decimal"], ["ko", "소수점"]] as const)("marks and describes only malformed prices in %s", async (language, hint) => {
+   localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+   await act(async () => root.render(h(LanguageProvider, { children: h(Harness) })));
+   const edit = (crop: string, raw: string) => input(`input[id$="-${crop}"]`, raw);
+   const invalid = () => [...container.querySelectorAll<HTMLInputElement>('input[aria-invalid="true"]')].map(el => el.value);
+   await edit("corn", "4.25");
+   await edit("sorghum", "7,50");
+   expect(invalid()).toEqual(["7,50"]);
+   const alert = container.querySelector('[role="alert"]')!;
+   expect(alert.textContent).toContain(hint);
+   expect(alert.textContent).toContain("7.50");
+   for (const el of container.querySelectorAll("input")) {
+     expect(el.getAttribute("aria-describedby")?.split(" ").includes(alert.id)).toBe(el.value === "7,50");
+   }
+   await edit("oats", "10001");
+   expect(invalid().sort()).toEqual(["10001", "7,50"]);
+   await edit("sorghum", "7.50");
+   expect(invalid()).toEqual(["10001"]);
+   await edit("oats", "0");
+   expect(invalid()).toEqual([]);
+   expect(container.querySelector('[role="alert"]')).toBeNull();
+ });
  it("keeps drafts controlled, reports invalid values, accepts zero, and resets to blank defaults",async()=>{
    await act(async()=>root.render(h(LanguageProvider,{children:h(Harness)})));
    await input('input[id$="-corn"]',"-2");

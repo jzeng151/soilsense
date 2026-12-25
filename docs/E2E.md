@@ -16,11 +16,19 @@ In another terminal:
 
 ```sh
 npm run e2e
-# Also schedule one historical demo run and try one AI question:
+# Optional: schedule one historical replay and try one Sprout question, not explanations:
 E2E_REPLAY=1 E2E_AI=1 npm run e2e
+# Separately allow automatic plan explanations (potentially multiple paid requests):
+E2E_EXPLAIN=1 npm run e2e
 ```
 
-Stop Wrangler with Ctrl+C afterwards. The suite connects to an existing server; it does not start, deploy, migrate or stop one itself. Offline dev normally reports AI as unconfigured and explicitly skips Sprout.
+Stop Wrangler with Ctrl+C afterwards. The suite connects to an existing server; it does not start, deploy, migrate or stop one itself. Offline dev normally reports AI as unconfigured and explicitly skips Sprout. Run `node --test scripts/e2e-guard.test.mjs` to test the request guard without a browser, server or network.
+
+For an offline browser regression, run `node --test scripts/e2e-guard.test.mjs scripts/e2e-replay.test.mjs` with Chromium installed. It runs the CLI against a temporary loopback server with the real scheduled-check controls, synthetic history and other smoke pages, and no Worker. It overrides the target and opt-ins; no real replay, explanation or chat is sent. Malformed JSON, missing or non-array `runs`, and invalid rows must fail the case without any schedule request or pending-run wait.
+
+### Explore regressions (disposable local state only)
+
+For these additional checks, use a fresh offline database and add `--ip 127.0.0.1 --var FIELDS_ENABLED:on` to the Wrangler command above. Run `node scripts/verify-location-dialog.mjs http://127.0.0.1:8785` for ZIP reload, GPS privacy and keyboard checks, then `E2E_BASE_URL=http://127.0.0.1:8785 node --test scripts/verify-explore-workspace.mjs` for language changes during and after a plan, invalid prices, incomplete limits and lab values, correction, intentional clearing, zero values, and saved fields across pages and tabs. The latter briefly registers and removes two local demo fields. Use a disposable loopback Worker, not a proxy to a deployed site. It delays the initial plan in the pending-language and price-edit cases; replacement plans use the real Worker.
 
 ## Deployed targets
 
@@ -37,11 +45,18 @@ Use an HTTP(S) origin without credentials. `E2E_BASE_URL` defaults to `http://12
 
 ### Safety and coverage
 
-The default is read-only **demo interaction**, not a promise of zero server-side cache/audit writes: generating the normal plan and its explanations uses POST and the app may cache data or record usage. A fail-closed browser request allowlist permits only the normal `/api/plan`, `/api/research/explain` and `/api/wind-screen` computations. All other mutating requests fail the case unless explicitly enabled below. No admin token is read or supplied; no uploads, reviews, recurring watches, live checks or account actions are performed.
+The smoke runner blocks the Cloudflare Insights script before it can submit analytics. It does not allow analytics POSTs or relax the application write checks. Service workers are disabled so they cannot bypass routing. Allowed POSTs use the real response, buffered without following redirects; a redirect fails the case rather than forwarding a request to an unchecked destination. The Sprout check therefore verifies the completed answer, not streaming latency.
+
+By default the only permitted POSTs are same-origin `/api/wind-screen` and the Kansas journey's `/api/plan`. The app may still cache data or log usage. The smoke uses a nearby Finney point (`38.1095, -100.7061`), not the exact public demo point: logging a plan for a watched demo field can trigger a field-memory embedding even on a cache hit. The guard verifies the submitted coordinates. Cache-only targets need a plan warmed for this specific point and input combination.
+
+The three opt-ins are independent and require the literal value `1`. Each permits only its own same-origin POST in the corresponding case. Unexpected writes fail the case. No admin token is read or supplied; no uploads, reviews, recurring watches, live checks or account actions are performed.
 
 1. Landing map loads; EN → ES → EN changes both translated copy and `html[lang]`.
 2. Kansas → field confirmation → questions → plan. Verify nonempty advice, rotation cards, source provenance/status rows and settled MODIS, SMAP and GRACE/well evidence cards. Missing cards and forever-loading cards fail; unavailable/incomplete evidence is not misreported as populated data. This targets the current `next` UI; an older deploy missing a card fails rather than silently reducing coverage.
-3. **Opt in with `E2E_REPLAY=1`**: inspect FIELD_AGENT capability, choose `finney-ks`, click **Replay Late June 2022**, track the exact returned run ID, and require completion with `status: dry` within 70 seconds. Reload and verify that same run renders as Dry spell. The run remains saved on the target. No recurring watch settings change. If another run is already pending, wait up to 70 seconds before scheduling; concurrent non-replay collisions fail rather than being counted as our replay. Explicit `available=false` skips; broken capability APIs fail.
+   - **`E2E_EXPLAIN=1` only:** allow automatic `/api/research/explain` calls, potentially one per rotation card, which may incur retrieval and generation costs. Otherwise the runner aborts them locally so the UI can show its unavailable state. No explanation is fabricated. Stdout and `report.json` (`explainEnabled`, per-case `skippedExplanations`) distinguish these skipped requests from unexpected writes and skipped cases. A passing Kansas case does not verify AI generation, even with the opt-in.
+3. **Opt in with `E2E_REPLAY=1`**: check FIELD_AGENT capability and open `/#/field-watch` directly, bypassing the Explore landing redirect. Wait for `finney-ks` history (including an explicit empty result) and allow up to 70 seconds for a pending check to settle. Click **Replay Late June 2022** once. The guard allows only the `jun-2022` replay for this farm. A concurrent run returned instead of a new one fails the case; the runner never cancels or retries. Require `status: dry` for the exact new run ID within 70 seconds, then reload and verify that same run renders as Dry spell. The run remains saved on the target and may incur embedding costs for research retrieval or field memory. No recurring watch settings change. Explicit `available=false` skips; broken capability APIs or missing controls fail.
+   - The runner requires the current controls' validated `data-history` state. A history error, conflicting replay ID or snapshot label, or older UI without that signal fails closed. Only `{ "runs": [] }` counts as empty. For `jun-2022` the preset ends June 27; any supplied replay period (snapshot or metrics) must cover June 14–27, 2022 exactly. Legacy rows may omit a period, not supply a partial one.
+   - In the app, **Try again** reloads failed options or history without scheduling anything. Each read (including its response body) times out after 15 seconds. A stalled write times out after 90 seconds and requires a fresh history read, not an automatic resubmission. The app polls after five seconds while pending and after one minute otherwise.
 4. **Opt in with `E2E_AI=1`**: send one short question to Sprout (inference may cost money), await the completed answer and check every `[R#]` in the answer against exactly one displayed verbatim research passage with an HTTP(S) source URL. No citations is valid, not proof that retrieval worked. Explicit `configured=false` skips; a configured model that errors fails. Leave this off for read-only deployed checks.
 5. `/#/admin/docs` displays an empty password token field with refresh/upload disabled and makes no document API requests.
 

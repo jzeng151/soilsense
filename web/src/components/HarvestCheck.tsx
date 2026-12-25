@@ -1,4 +1,5 @@
 import { cropText, translate, useI18n, type Language } from "../i18n";
+import { lossCauseText } from "../i18n-facts";
 // "Checked against real harvests": the model's replay of each past year next to what the county
 // actually harvested (USDA NASS). Also the short "satellite vs. ground" explainer.
 
@@ -105,7 +106,7 @@ export function HarvestCheck({
   waterCheck?: WaterCheck | null;
   irrigated?: boolean;
 }) {
-  const { t: tx, text: localize, language } = useI18n();
+  const { t: tx, language } = useI18n();
   if (!validation.length && !waterCheck) return null;
   // Show the check for the crops we actually recommend (weak or strong). If none of them has county
   // records, show the two crops with the longest records instead.
@@ -144,7 +145,7 @@ export function HarvestCheck({
               {v.worstYears.map((w, i) => (
                 <span key={w.year}>
                   {i > 0 ? " · " : ""}
-                  {w.year} ({localize(w.cause ?? tx("no claims recorded"))})
+                  {w.year} ({w.cause == null ? tx("no claims recorded") : lossCauseText(w.cause, language)})
                 </span>
               ))}
             </p>
@@ -153,7 +154,7 @@ export function HarvestCheck({
             <span className="vd-key vd-key-real" />{" "}{tx("Real county harvest (")}{v.unit})
             <span className="vd-key vd-key-model" />{" "}{tx("Our model")}<span className="vd-key vd-key-worst" />{" "}{tx("5 worst real years")}</p>
           {v.missesExplained && v.missesExplained.otherCauses > 0 ? (
-            <p className="vd-note">{tx("Where the model fell short:")}{" "}{v.missesExplained.causes.map(localize).join(", ")}{tx(". Crop insurance records show these losses came from causes a weather-and-soil-water model cannot see.")}</p>
+            <p className="vd-note">{tx("Where the model fell short:")}{" "}{v.missesExplained.causes.map(cause => lossCauseText(cause, language)).join(", ")}{tx(". Crop insurance records show these losses came from causes a weather-and-soil-water model cannot see.")}</p>
           ) : (
             v.correlation < 0.5 && (
               <p className="vd-note">{tx("Why the match is weaker: harvests here also swing with floods, wind storms, disease and planting delays, which a weather-and-soil-water model only partly sees.")}</p>

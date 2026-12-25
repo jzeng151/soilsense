@@ -10,8 +10,9 @@ import type { FieldAssistantPanelProps } from "./FieldAssistantPanel";
 import "./field-assistant.css";
 
 const SUGGESTIONS = ["Why is this rotation recommended?", "How does limited irrigation change the plan?", "What are the soil and climate limits here?", FERTILIZER_SUGGESTION] as const;
-export function FieldAssistantContent({ context, sharedPlan, onClose, className = "" }: FieldAssistantPanelProps): JSX.Element {
+export function FieldAssistantContent({ context, displayLabel, sharedPlan, onClose, className = "" }: FieldAssistantPanelProps): JSX.Element {
   const { t, language } = useI18n();
+  const location = displayLabel ?? context?.label ?? "";
   const [localPlan, setPlan] = useState<PlanResponse | null>(null);
   const plan = sharedPlan !== undefined ? sharedPlan : localPlan;
   const [loading, setLoading] = useState(!!context);
@@ -94,7 +95,7 @@ export function FieldAssistantContent({ context, sharedPlan, onClose, className 
     </header>
     <div className="fa-scroll" ref={scrollRef} onScroll={e => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; setJump(!pinned.current); }}>
       <div className="fa-greeting"><Sprout mood={loading ? "checking" : "hello"} width={32} decorative /><div>
-        <p>{!context ? t("Enter a ZIP code to load your field context.") : loading ? t("Loading a rain-fed, balanced plan for {location}…", { location: context.label }) : plan ? t("I've loaded a plan for {location}. What would you like to explore?", { location: context.label }) : t("Selected location: {location}", { location: context.label })}</p>{time(loadedAt)}
+        <p>{!context ? t("Enter a ZIP code to load your field context.") : loading ? t("Loading a rain-fed, balanced plan for {location}…", { location }) : plan ? t("I've loaded a plan for {location}. What would you like to explore?", { location }) : t("Selected location: {location}", { location })}</p>{time(loadedAt)}
       </div></div>
       {planError && <div role="alert" className="fa-notice"><p>{t("Could not load the plan. Please try again.")}</p><details><summary>{t("Details")}</summary>{planError}</details><button type="button" onClick={() => setAttempt(n => n + 1)}>{t("Try again")}</button></div>}
       {context && <div role="status" className="fa-status">{configured === false ? t("AI is unavailable. Your rotation and plan facts are still available below.") : statusFailed ? t("Could not check AI availability. Try again.") : configured === null ? t("Checking AI availability…") : ""}{statusFailed && <button type="button" onClick={() => setAttempt(n => n + 1)}>{t("Try again")}</button>}</div>}

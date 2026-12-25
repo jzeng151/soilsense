@@ -16,4 +16,9 @@ describe('Explore navigation',()=>{
     expect(locationFromHash('#/explore?lat=0')).toBeNull();
     expect(locationFromHash('#/explore?lat=91&lon=0')).toBeNull();
   });
+  it('restores a five-digit ZIP for the map boundary, but never uses arbitrary paths',()=>{
+    const link='#/explore?lat=42&lon=-72&label=A%26B&zip=';
+    expect(locationFromHash(link+'01001')).toEqual({lat:42,lon:-72,label:'A&B',zip:'01001'});
+    expect(locationFromHash(link+'..%2Fother')?.zip).toBeUndefined();
+  });
 });

@@ -18,3 +18,7 @@
   backdrop-filter: blur(3px);
 }
 .explore-location-dialog > button { min-height: 44px; padding: 8px 16px; }
+.explore-location-dialog [role="status"]:not(:empty) {
+  margin-top: 12px;
+  line-height: 1.4;
+}

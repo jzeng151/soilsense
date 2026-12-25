@@ -4,7 +4,7 @@ import { fieldPlanHistory, fieldPlanRequest, cdlToCropId, numberFields } from '.
 import { FIELD_NAME_PREFIX } from './components/fieldLabels';
 import { FieldPlanHistory } from './components/FieldPlanHistory';
 import "./i18n.css";
-import { factText } from "./i18n-facts";
+import { reasonText } from "./i18n-facts";
 import { useI18n, translate, translateKnown, cropName } from "./i18n";
 import type { Language, TranslationKey } from "./i18n";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,6 +26,7 @@ import { BadYears, DroughtReplay, WATER_LABELS, WaterOptions } from "./component
 import { IndicatorGuide, SoilBuild } from "./components/SoilBuild";
 import { SecondOpinion } from "./components/SecondOpinion";
 import { CROP_COLORS, PlanRow, TopPlan } from "./components/PlanCard";
+import { FertilizerDrafts } from "./components/FertilizerProducts";
 import { LogoMark } from "./components/Logo";
 import { Sprout } from "./components/Sprout";
 import { PrismCrosscheck } from "./components/PrismCrosscheck";
@@ -93,17 +94,6 @@ function guessThisYear(field: FieldResponse | null): CropId | "" {
   if (last === "corn") return "soybean";
   if (last === "soybean") return "corn";
   return last ?? "";
-}
-
-/** Strip statistics jargon so reasons read as plain sentences. */
-function plain(text: string): string {
-  return text
-    .replace(/\s*\([^)]*\bp\s*[=<]\s*[\d.]+[^)]*\)/g, "")
-    .replace(/,?\s*and that change is statistically real/gi, "")
-    .replace(/no statistically clear change/gi, "no clear change")
-    .replace(/Growing degree days \(May–Sep\)/g, "Growing-season warmth (May–Sep)")
-    .replace(/°F·days/g, "heat units")
-    .replace(/\s+\./g, ".");
 }
 
 /**
@@ -236,11 +226,14 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
   const [asking, setAsking] = useState(false);
   const fieldAbort = useRef<AbortController | null>(null);
   const planAbort = useRef<AbortController | null>(null);
-  const inputState = { point, water, priority, constraints, goals, prices, measurements, thisYear, fieldId: planningField?.id, fieldHistoryEdits, language };
+  // Editing a plan invalidates it. Translating the same inputs should restart it instead.
+  // Invalid drafts may serialize to the same empty values as valid blanks.
+  const inputState = { point, water, priority, constraints, constraintsValid, goals, prices, pricesValid,
+    measurements, measurementsValid, thisYear, fieldId: planningField?.id, fieldHistoryEdits };
   const inputSignature = JSON.stringify(inputState);
   const latestInputs = useRef(inputSignature);
   latestInputs.current = inputSignature;
-  const pendingInputs = useRef<string | null>(null);
+  const pendingInputs = useRef<{ signature: string; language: typeof language } | null>(null);
   const top = useRef<HTMLDivElement>(null);
 
   const go = useCallback((s: Step) => {
@@ -293,14 +286,16 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
   }, [initialLocation?.lat, initialLocation?.lon, initialField?.id, pick, go]);
 
   useEffect(() => { onPlanChange?.(plan); }, [plan, onPlanChange]);
-  useEffect(() => {
+  const invalidatePlan = useCallback(() => {
+    planAbort.current?.abort();
+    pendingInputs.current = null;
+    setPlanLoading(false);
     setPlan(null);
-    if (pendingInputs.current !== null && pendingInputs.current !== inputSignature) {
-      planAbort.current?.abort();
-      pendingInputs.current = null;
-      setPlanLoading(false);
-    }
-  }, [inputSignature]);
+  }, []);
+  useEffect(() => {
+    // A water override submits the new inputs in the same render as the edit.
+    if (pendingInputs.current?.signature !== inputSignature) invalidatePlan();
+  }, [inputSignature, invalidatePlan]);
 
   const pickPoint = useCallback((lat:number,lon:number) => {
     // An explicit free-point/demo pick leaves field mode, preventing history/measurement mixups.
@@ -384,7 +379,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
     const ctrl = new AbortController();
     planAbort.current = ctrl;
     const submittedInputs = JSON.stringify({ ...JSON.parse(latestInputs.current), water: w });
-    pendingInputs.current = submittedInputs;
+    pendingInputs.current = { signature: submittedInputs, language };
     const recentCrops: CropId[] = [];
     if (lastMapped?.crop && lastMapped.year < THIS_SEASON) recentCrops.push(lastMapped.crop);
     if (thisYear) recentCrops.push(thisYear);
@@ -400,10 +395,13 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
     }
   }, [point, thisYear, water, priority, goals, lastMapped, go, language, measurements, measurementsValid, constraints, constraintsValid, prices, pricesValid, boundaryCatalog.enabled, planningField, fieldHistoryValid, fieldHistoryEdits]);
 
-  // Regenerate the server summary when switching languages on an existing result.
+  // Both in-flight and completed summaries come from the server in the requested language.
   useEffect(() => {
-    if (step === "plan" && plan && !planLoading && (plan.request.language ?? "en") !== language) void run();
-  }, [language, plan, planLoading, run, step]);
+    const requested = pendingInputs.current?.language ?? (plan ? plan.request.language ?? "en" : null);
+    if (!requested || requested === language) return;
+    if (step === "plan") void run();
+    else invalidatePlan();
+  }, [language, plan, run, step, invalidatePlan]);
 
   // Walk through the loading messages while the plan is being built.
   useEffect(() => {
@@ -447,11 +445,10 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
   const startOver = () => {
     // A location edit is tentative until Explore confirms it. Cancel must leave the current flow usable.
     if (embedded && onChooseLocation) { onChooseLocation(); return; }
-    planAbort.current?.abort();
+    invalidatePlan();
     setPoint(null);
     setSelectedFields([]);
     setField(null);
-    setPlan(null);
     setThisYear("");
     setZip("");
     setZipMsg(null);
@@ -683,6 +680,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
         )}
 
         {/* ---------- Step 3: the plan ---------- */}
+        <FertilizerDrafts key={inputSignature}>
         {step === "plan" && (
           <section aria-live="polite">
             {planningField && <FieldPlanHistory field={planningField} values={planningValues} used={plan?.request.recentCrops} onEdit={()=>go("questions")} />}
@@ -787,7 +785,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
                   <h2 className="jr-h2">{t("Why we suggest this")}</h2>
                   <ul className="reasons">
                     {topReasons(plan.facts).map((f) => (
-                      <li key={f.id + f.text}>{factText(plain(f.text), language)}</li>
+                      <li key={f.id + f.text}>{reasonText(f, language, plan)}</li>
                     ))}
                   </ul>
                 </div>
@@ -824,7 +822,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
                 {(plan.request.soilTest || plan.request.yieldRecords?.length) && <div className="jr-card">
                   <h2 className="jr-h2">{t("Your measurements in this plan")}</h2>
                   {plan.request.soilTest && <SoilComparison soil={plan.soil} test={plan.request.soilTest} />}
-                  <ul className="reasons">{plan.facts.filter((f) => f.id.startsWith("farmer-")).map((f) => <li key={f.id}>{factText(f.text, language)}</li>)}</ul>
+                  <ul className="reasons">{plan.facts.filter((f) => f.id.startsWith("farmer-")).map((f) => <li key={f.id}>{reasonText(f, language, plan)}</li>)}</ul>
                 </div>}
                 <DataEvidence plan={plan} />
 
@@ -887,7 +885,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
                   <summary>{t("All the reasons")} ({plan.facts.length})</summary>
                   <ul className="reasons">
                     {plan.facts.map((f) => (
-                      <li key={f.id + f.text}>{factText(plain(f.text), language)}</li>
+                      <li key={f.id + f.text}>{reasonText(f, language, plan)}</li>
                     ))}
                   </ul>
                 </details>
@@ -944,6 +942,7 @@ function MainFlow({ initialLocation, initialField, embedded = false, onPlanChang
             )}
           </section>
         )}
+        </FertilizerDrafts>
       </MainTag>
       <footer className="foot">{t("Soil Sense · A crop consultant in every farmer's pocket · Data from NASA and USDA")}</footer>
     </div>

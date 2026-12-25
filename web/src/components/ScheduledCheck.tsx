@@ -1,10 +1,11 @@
 import { LANGUAGE_LOCALES, type Language } from "../../../src/shared/language";
+import { REPLAY_PRESETS, replayWindowMatches } from "../../../src/shared/fieldWatchReplay";
 import { watchText, watchCropName, useI18n } from "../i18n";
 // Scheduled check by a field's own Cloudflare Agent (Durable Object): the visitor asks for a check, the agent
 // runs it about 45 s later on Cloudflare whether or not this page is open, and the result is saved there.
 // Reopening the page shows the saved result without running anything again.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FieldResearchNote } from "../../../src/shared/fieldResearch";
 import type { DistrictOutlook as Outlook } from "../../../src/shared/districtOutlook";
 import { DistrictOutlook } from "./DistrictOutlook";
@@ -31,7 +32,10 @@ interface AgentRun {
   reasons: Reason[];
   researchNote?: FieldResearchNote;
   districtOutlook?: Outlook;
-  metrics: { rainPercentile: number | null; rootzonePercentile: number | null; rain14Mm: number | null; normalPeriod: string | null } | null;
+  metrics: {
+    rainPercentile: number | null; rootzonePercentile: number | null; rain14Mm: number | null; normalPeriod: string | null;
+    windowStart?: string | null; dataThrough?: string | null;
+  } | null;
   snapshot: { label: string; source: string; comparisonYears: string; windowStart: string | null; windowEnd: string | null; inputSha256: string | null } | null;
 }
 interface Options {
@@ -54,91 +58,222 @@ const LABEL: Record<Status, string> = { pending: "Scheduled", ok: "OK", watch: "
 const fmtDay = (t: number, language: Language) => new Date(t).toLocaleString(LANGUAGE_LOCALES[language], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 const fmtTime = (t: number, language: Language) => new Date(t).toLocaleTimeString(LANGUAGE_LOCALES[language], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 
+const unavailable = "Scheduled checks are unavailable.";
+const initialHistory = { runs: null, error: null, loading: true };
+const text = (value: unknown) => typeof value === "string";
+const optionalText = (value: unknown) => value == null || text(value);
+
+function checkedOptions(options: Options): Options {
+  const weekly = options?.weekly;
+  if (typeof options?.available !== "boolean" || !Number.isFinite(options.delaySeconds)
+      || !Array.isArray(options.fields) || (options.available && !options.fields.length)
+      || !options.fields.every(f => f && text(f.id) && f.id.trim() && text(f.name))
+      || !Array.isArray(options.replays)
+      || (weekly != null && (!text(weekly.schedule) || !Number.isFinite(weekly.freshDays)
+        || !Array.isArray(weekly.crops) || !weekly.crops.every(text)))) throw new Error(unavailable);
+  // Respect which presets the server offers, but never label a known window
+  // with a different period from a stale or inconsistent options response.
+  const replays = options.replays.map(p => {
+    const preset = REPLAY_PRESETS.find(known => known.id === p?.id && known.windowEnd === p.windowEnd);
+    if (!preset) throw new Error(unavailable);
+    return preset;
+  });
+  return { ...options, replays };
+}
+
+function validNote(note: FieldResearchNote): boolean {
+  return ["live", "saved", "empty", "unavailable", "skipped"].includes(note.status) && text(note.template)
+    && text(note.corpusVersion) && optionalText(note.reason) && optionalText(note.retrievedAt) && optionalText(note.cropSource)
+    && Array.isArray(note.tags) && note.tags.every(text) && Array.isArray(note.passages) && note.passages.every(p => p
+      && [p.chunkId, p.text, p.sourceUrl, p.sourceTitle, p.applicability, p.attribution, p.license].every(text)
+      && Number.isFinite(p.year) && (p.score === undefined || Number.isFinite(p.score)));
+}
+
+// Validate the whole display list, not just the first row: dropping a bad row
+// could hide an outstanding check and make the farm appear safe to schedule.
+function validRun(run: AgentRun, fieldId: string, presets: Options["replays"]): boolean {
+  if (!run || typeof run.runId !== "string" || !run.runId.trim() || (run.fieldId !== undefined && run.fieldId !== fieldId)) return false;
+  const { snapshot, metrics, researchNote: note, districtOutlook: outlook } = run;
+  const replay = run.mode === "replay";
+  if (replay) {
+    if (!run.fieldId || !run.replayId || !presets.some(p => p.id === run.replayId)
+        || !replayWindowMatches(run.replayId, snapshot?.windowStart, snapshot?.windowEnd)
+        || !replayWindowMatches(run.replayId, metrics?.windowStart, metrics?.dataThrough)) return false;
+  } else if (run.replayId != null || (run.fieldId && run.replayId !== null) || /^Historical replay:/i.test(run.headline ?? "")) {
+    return false;
+  }
+  if (snapshot && snapshot.label !== (replay ? "Historical replay" : "Current conditions")) return false;
+  if (run.status === "pending" && (run.headline != null || snapshot != null || metrics != null)) return false;
+  if (metrics != null && (![metrics.rain14Mm, metrics.rainPercentile, metrics.rootzonePercentile].every(n => n === null || Number.isFinite(n))
+      || !optionalText(metrics.normalPeriod))) return false;
+  return text(run.status) && Object.hasOwn(LABEL, run.status) && text(run.mode) && Object.hasOwn(MODE_LABEL, run.mode)
+    && Number.isSafeInteger(run.scheduledAt) && run.scheduledAt >= 0 && Number.isSafeInteger(run.dueAt) && run.dueAt >= run.scheduledAt
+    && Number.isInteger(run.ruleVersion) && run.ruleVersion > 0 && optionalText(run.headline)
+    && (run.status === "pending" ? run.completedAt == null : run.completedAt != null && Number.isSafeInteger(run.completedAt) && run.completedAt >= run.scheduledAt)
+    && Array.isArray(run.reasons) && run.reasons.every(r => r && text(r.id) && text(r.text) && text(r.source))
+    && (snapshot == null || (text(snapshot.comparisonYears) && text(snapshot.source) && optionalText(snapshot.inputSha256)
+      && optionalText(snapshot.windowStart) && optionalText(snapshot.windowEnd)))
+    && (note == null || validNote(note))
+    && (outlook == null || [outlook.fips, outlook.alert, outlook.dataThrough, outlook.source?.url, outlook.source?.name,
+      outlook.usdm?.validStart, outlook.usdm?.sourceUrl].every(text));
+}
+
 export function ScheduledCheck() {
   const { t: tx, text: localize, language } = useI18n();
   const [opts, setOpts] = useState<Options | null>(null);
-  const [fieldId, setFieldId] = useState<string>(() => localStorage.getItem("fw-agent-field") ?? "finney-ks");
-  const [runs, setRuns] = useState<AgentRun[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [selection, setSelection] = useState(() => localStorage.getItem("fw-agent-field") ?? "finney-ks");
+  const fieldId = opts?.fields.find(field => field.id === selection)?.id ?? opts?.fields[0]?.id;
+  const [result, setResult] = useState<{ runs: AgentRun[] | null; error: string | null; loading: boolean }>(initialHistory);
+  const { runs, error, loading } = result;
   const [note, setNote] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [watch, setWatch] = useState<WatchSettings | null>(null);
-
-  useEffect(() => {
-    fetch("/api/fieldwatch/agent/options")
-      .then((r) => r.json() as Promise<Options>)
-      .then(setOpts)
-      .catch(() => setError("Scheduled checks are unavailable."));
+  // A response belongs to a particular request, not just a farm ID (A → B → A).
+  // A write also supersedes any older watch read, even during body parsing.
+  const active = useRef<AbortController | null>(null);
+  const begin = useCallback((timeoutMs: number) => {
+    active.current?.abort();
+    const request = new AbortController();
+    active.current = request;
+    // Release the UI even if the transport or JSON reader ignores cancellation.
+    // After an uncertain write only a history read can unlock scheduling again.
+    const timer = window.setTimeout(() => {
+      request.abort();
+      setBusy(false);
+      setResult(previous => ({ ...previous, loading: false, error: unavailable }));
+    }, timeoutMs);
+    const finish = () => window.clearTimeout(timer);
+    request.signal.addEventListener("abort", finish, { once: true });
+    return { signal: request.signal, finish };
   }, []);
 
-  const load = useCallback(async () => {
+  const loadOptions = useCallback(async () => {
+    const { signal, finish } = begin(15_000);
+    setResult(initialHistory);
     try {
-      const res = await fetch(`/api/fieldwatch/agent/${encodeURIComponent(fieldId)}/runs?limit=5`);
-      const body = (await res.json().catch(() => ({}))) as { runs?: AgentRun[]; error?: string };
-      if (!res.ok) throw new Error(body.error ?? `Unavailable (${res.status}).`);
-      setRuns(body.runs ?? []);
-      setError(null);
-      const w = await fetch(`/api/fieldwatch/agent/${encodeURIComponent(fieldId)}/watch`);
-      if (w.ok) setWatch(((await w.json()) as { settings: WatchSettings }).settings);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Scheduled checks are unavailable.");
+      const res = await fetch("/api/fieldwatch/agent/options", { signal });
+      if (!res.ok || signal.aborted) throw new Error(unavailable);
+      const options = await res.json() as Options;
+      if (signal.aborted) return;
+      setOpts(checkedOptions(options));
+    } catch {
+      if (!signal.aborted) setResult({ runs: null, error: unavailable, loading: false });
+    } finally {
+      finish();
     }
-  }, [fieldId]);
+  }, [begin]);
+
+  useEffect(() => { void loadOptions(); }, [loadOptions]);
+
+  const load = useCallback(async () => {
+    if (!fieldId || !opts?.available) return;
+    const { signal, finish } = begin(15_000);
+    setResult(previous => ({ ...previous, loading: true }));
+    try {
+      const res = await fetch(`/api/fieldwatch/agent/${encodeURIComponent(fieldId)}/runs?limit=5`, { signal });
+      const body = (await res.json().catch(() => null)) as { runs?: AgentRun[]; error?: string } | null;
+      if (signal.aborted) return;
+      if (!res.ok || body?.error != null || !Array.isArray(body?.runs) || !body.runs.every(r => validRun(r, fieldId, opts.replays))
+          || new Set(body.runs.map(r => r.runId)).size !== body.runs.length) {
+        throw new Error(typeof body?.error === "string" && body.error.trim() ? body.error : unavailable);
+      }
+      // Old rows without a field ID can still be read, but never authorize a new check.
+      const scoped = body.runs.every(r => r.fieldId === fieldId);
+      finish(); // Watch settings are optional and must not delay the next history poll.
+      setResult({ runs: body.runs, error: scoped ? null : unavailable, loading: false });
+      // The first successful refresh may already show a completed run.
+      if (scoped) setNote(null);
+      const w = await fetch(`/api/fieldwatch/agent/${encodeURIComponent(fieldId)}/watch`, { signal });
+      if (w.ok) {
+        const { settings } = await w.json() as { settings: WatchSettings };
+        if (!signal.aborted) setWatch(settings);
+      }
+    } catch (e) {
+      if (!signal.aborted) setResult(previous => ({ ...previous, loading: false, error: e instanceof Error && e.message ? e.message : unavailable }));
+    } finally {
+      finish();
+    }
+  }, [begin, fieldId, opts]);
 
   const pending = runs?.find((r) => r.status === "pending") ?? null;
+  const history = error ? "error" : loading ? "loading" : pending ? "pending" : "ready";
+  const waiting = !!pending;
 
   useEffect(() => {
-    if (!opts?.available) return;
-    void load();
-    // Poll quickly only while a check is waiting; the result appears without reloading.
-    const poll = window.setInterval(() => void load(), pending ? 5_000 : 60_000);
+    if (opts?.available) void load();
+    return () => active.current?.abort();
+  }, [load, opts?.available]);
+
+  // Arm one timer after each history read. A new pending object must never
+  // trigger an immediate read, and slow reads must not overlap.
+  useEffect(() => {
+    if (!opts?.available || result.loading || busy) return;
+    const poll = window.setTimeout(() => void load(), waiting ? 5_000 : 60_000);
+    return () => window.clearTimeout(poll);
+  }, [load, opts?.available, result, waiting, busy]);
+
+  useEffect(() => {
+    if (!waiting) return;
+    setNow(Date.now());
     const tick = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => {
-      window.clearInterval(poll);
-      window.clearInterval(tick);
-    };
-  }, [load, opts?.available, pending]);
+    return () => window.clearInterval(tick);
+  }, [waiting]);
 
   const schedule = async (mode: "live" | "replay", replayId?: string) => {
+    if (!fieldId || busy || history !== "ready") return;
+    const { signal, finish } = begin(90_000);
     setBusy(true);
     setNote(null);
     try {
       const res = await fetch(`/api/fieldwatch/agent/${encodeURIComponent(fieldId)}/check`, {
+        signal,
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ mode, replayId }),
       });
       const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      if (signal.aborted) return;
       if (!res.ok) throw new Error(body.error ?? `Couldn't schedule (${res.status}).`);
       setNote(body.message ?? null);
-      await load();
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : "Couldn't schedule the check.");
-    } finally {
       setBusy(false);
+      void load();
+    } catch (e) {
+      if (signal.aborted) return;
+      setNote(e instanceof Error ? e.message : "Couldn't schedule the check.");
+      setBusy(false);
+    } finally {
+      finish();
     }
   };
 
   const saveWatch = async (change: { enabled?: boolean; crop?: string | null }) => {
+    if (!fieldId || busy || loading) return;
+    const { signal, finish } = begin(90_000);
     setBusy(true);
+    setSaveError(null);
     try {
       const res = await fetch(`/api/fieldwatch/agent/${encodeURIComponent(fieldId)}/watch`, {
+        signal,
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(change),
       });
       const body = (await res.json().catch(() => ({}))) as { settings?: WatchSettings; error?: string };
       if (!res.ok || !body.settings) throw new Error(body.error ?? `Couldn't save (${res.status}).`);
-      setWatch(body.settings);
+      if (!signal.aborted) setWatch(body.settings);
     } catch (e) {
-      setNote(e instanceof Error ? e.message : "Couldn't save the weekly watch.");
+      if (!signal.aborted) setSaveError(e instanceof Error ? e.message : "Couldn't save the weekly watch.");
     } finally {
-      setBusy(false);
+      finish();
+      if (!signal.aborted) setBusy(false);
     }
   };
 
-  if (!opts) return null;
+  if (!opts) return error ? (
+    <p className="fw-empty" role="alert">{localize(error)}{" "}<button type="button" onClick={() => void loadOptions()}>{tx("Try again")}</button></p>
+  ) : null;
   const replay = opts.replays[0];
 
   return (
@@ -149,14 +284,20 @@ export function ScheduledCheck() {
         <p className="fw-empty">{tx("Scheduled checks aren't enabled on this deployment yet.")}</p>
       ) : (
         <>
-          <div className="fw-agent-controls">
+          <div className="fw-agent-controls" data-history={history}>
             <label>{tx("Farm")}{" "}
               <select
                 value={fieldId}
                 onChange={(e) => {
-                  setFieldId(e.target.value);
+                  if (e.target.value === fieldId) return;
+                  active.current?.abort();
+                  setSelection(e.target.value);
+                  setResult(initialHistory);
+                  setWatch(null);
+                  setSaveError(null);
+                  setNote(null);
+                  setBusy(false);
                   localStorage.setItem("fw-agent-field", e.target.value);
-                  setRuns(null);
                 }}
               >
                 {opts.fields.map((f) => (
@@ -166,9 +307,9 @@ export function ScheduledCheck() {
                 ))}
               </select>
             </label>
-            <button type="button" className="fw-run" disabled={busy || !!pending} onClick={() => schedule("live")}>{tx("Check current conditions")}</button>
+            <button type="button" className="fw-run" disabled={busy || history !== "ready"} onClick={() => schedule("live")}>{tx("Check current conditions")}</button>
             {replay && (
-              <button type="button" className="fw-run" disabled={busy || !!pending} onClick={() => schedule("replay", replay.id)}>{tx("Replay")}{" "}{localize(replay.label.split(" (")[0])}
+              <button type="button" className="fw-run" disabled={busy || history !== "ready"} onClick={() => schedule("replay", replay.id)}>{tx("Replay")}{" "}{localize(replay.label.split(" (")[0])}
               </button>
             )}
           </div>
@@ -184,10 +325,11 @@ export function ScheduledCheck() {
           {watch && opts.weekly && (
             <fieldset className="fw-watch-settings">
               <legend>{tx("Weekly watch for this farm")}</legend>
+              {saveError && <p role="alert">{localize(saveError)}</p>}
               <label className="fw-switch">
-                <input type="checkbox" checked={watch.enabled} disabled={busy} onChange={(e) => saveWatch({ enabled: e.target.checked })} />{tx("Check every week (")}{localize(opts.weekly.schedule)}{tx(") using only NASA data from the last")}{" "}{opts.weekly.freshDays}{" "}{tx("days")}</label>
+                <input type="checkbox" checked={watch.enabled} disabled={busy || loading} onChange={(e) => saveWatch({ enabled: e.target.checked })} />{tx("Check every week (")}{localize(opts.weekly.schedule)}{tx(") using only NASA data from the last")}{" "}{opts.weekly.freshDays}{" "}{tx("days")}</label>
               <label>{tx("Crop in this field this season")}{" "}
-                <select value={watch.crop ?? ""} disabled={busy} onChange={(e) => saveWatch({ crop: e.target.value || null })}>
+                <select value={watch.crop ?? ""} disabled={busy || loading} onChange={(e) => saveWatch({ crop: e.target.value || null })}>
                   <option value="">{tx("Not confirmed")}</option>
                   {opts.weekly.crops.map((c) => (
                     <option key={c} value={c}>
@@ -207,8 +349,8 @@ export function ScheduledCheck() {
               </p>
             </fieldset>
           )}
-          {error && <p className="fw-empty">{localize(error)}</p>}
-          {runs && runs.length === 0 && <p className="fw-empty">{tx("No scheduled checks for this farm yet.")}</p>}
+          {error && <p className="fw-empty" role="alert">{localize(error)}{" "}<button type="button" disabled={busy || loading} onClick={() => void load()}>{tx("Try again")}</button></p>}
+          {history === "ready" && runs?.length === 0 && <p className="fw-empty">{tx("No scheduled checks for this farm yet.")}</p>}
           {runs && runs.length > 0 && (
             <ul className="fw-list">
               {runs.map((r) => (

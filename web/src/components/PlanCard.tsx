@@ -102,7 +102,7 @@ export function TopPlan({ plan, compareTo, summary }: { plan: RotationPlan; comp
         </div>
       </dl>
       <GoalScore plan={plan} />
-      <FertilizerGuide fertilizer={plan.fertilizer} />
+      <FertilizerGuide fertilizer={plan.fertilizer} rotation={plan.years} />
       {language !== "en" && summary ? <section className="px"><h3 className="px-title">{t("In short")}</h3><p className="px-narrative">{summary}</p></section> : <PlanExplanation rotation={plan} />}
     </article>
   );
@@ -131,7 +131,7 @@ export function PlanRow({ plan, title, compareTo, muted }: { plan: RotationPlan;
       </span>
       <ul className="plan-year-details">{plan.years.map(y=><li key={y.year}><strong>{y.year} · {cropName(y.crop,language)}</strong><YearEconomics year={y}/></li>)}</ul>
       <GoalScore plan={plan} />
-      <FertilizerGuide fertilizer={plan.fertilizer} />
+      <FertilizerGuide fertilizer={plan.fertilizer} rotation={plan.years} />
     </li>
   );
 }

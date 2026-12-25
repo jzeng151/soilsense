@@ -3,7 +3,7 @@ export const priceMessages = {
   "Leave blanks for USDA prices or approximate defaults. Prices change profit scoring and net returns, not weather or yields.": "Deja en blanco para usar precios USDA o valores aproximados. Los precios cambian la puntuación de rentabilidad y el margen neto, no el clima ni los rendimientos.",
   "$/bu": "$/bushel",
   "$/US short ton": "$/tonelada corta de EE. UU.",
-  "Enter prices from 0 to 10000; no currency symbols.": "Introduce precios de 0 a 10000; sin símbolos de moneda.",
+  "Enter prices from 0 to 10000; no currency symbols. Use a decimal point, for example 7.50.": "Introduce precios de 0 a 10000; sin símbolos de moneda. Usa un punto decimal, por ejemplo 7.50.",
   "Reset prices": "Restablecer precios",
   "Price sensitivity — not a forecast": "Sensibilidad a precios — no es un pronóstico",
   "Best net in {best} of {total} scenarios": "Mejor margen en {best} de {total} escenarios",

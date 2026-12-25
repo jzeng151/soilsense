@@ -2,19 +2,20 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { kansasPoint, replayId, smokeGuard, smokeOptions } from './e2e-guard.mjs';
 
 // Match the existing a11y scripts: reuse playwright's Chromium, no second runner dependency.
 const base = new URL(process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8785');
 assert(['http:', 'https:'].includes(base.protocol), 'E2E_BASE_URL must be HTTP(S)');
 assert(!base.username && !base.password, 'Do not put credentials in E2E_BASE_URL');
 const output = process.env.E2E_OUTPUT ?? 'test-results/e2e';
-const replayEnabled = process.env.E2E_REPLAY === '1';
-const aiEnabled = process.env.E2E_AI === '1';
+const options = smokeOptions(process.env);
+const { replayEnabled, aiEnabled } = options;
 const browser = await chromium.launch();
 const report = {
   timestamp: new Date().toISOString(),
   revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  base: base.href, browser: browser.version(), replayEnabled, aiEnabled, tests: [],
+  base: base.href, browser: browser.version(), ...options, tests: [],
 };
 await mkdir(output, { recursive: true });
 
@@ -28,31 +29,18 @@ async function until(check, message, timeout = 30_000, interval = 250) {
 }
 
 async function smoke(name, run) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   page.setDefaultNavigationTimeout(30_000);
-  const result = { name, status: 'passed', consoleErrors: [], pageErrors: [], failedResponses: [], blockedWrites: [] };
+  const result = { name, status: 'passed', consoleErrors: [], pageErrors: [], failedResponses: [], blockedWrites: [], skippedExplanations: 0 };
   const started = Date.now();
   page.on('pageerror', error => result.pageErrors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') result.consoleErrors.push(message.text()); });
   page.on('response', response => {
     if (response.status() >= 400) result.failedResponses.push({ url: response.url(), status: response.status() });
   });
-  // Fail closed: no admin, uploads, recurring watches, live checks, account or other mutations.
-  // Plan/explanation POSTs are normal demo reads/computation (the server may cache/audit them).
-  await context.route('**/*', async route => {
-    const request = route.request();
-    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method())) return route.continue();
-    const url = new URL(request.url());
-    const normalDemo = ['/api/plan', '/api/research/explain', '/api/wind-screen'].includes(url.pathname);
-    const replay = replayEnabled && name === 'field-watch' && url.pathname === '/api/fieldwatch/agent/finney-ks/check'
-      && request.postDataJSON()?.mode === 'replay';
-    const chat = aiEnabled && name === 'sprout' && url.pathname === '/api/scout/chat';
-    if (url.origin === base.origin && request.method() === 'POST' && (normalDemo || replay || chat)) return route.continue();
-    result.blockedWrites.push(`${request.method()} ${url.pathname}`);
-    return route.abort('blockedbyclient');
-  });
+  await context.route('**/*', smokeGuard(base, result, options));
   try {
     const details = await run(page, result);
     if (details?.skip) { result.status = 'skipped'; result.reason = details.skip; }
@@ -68,6 +56,7 @@ async function smoke(name, run) {
   } finally {
     result.durationMs = Date.now() - started;
     report.tests.push(result);
+    if (result.skippedExplanations) console.log(`${name}: skipped ${result.skippedExplanations} automatic explanation request(s) locally (E2E_EXPLAIN not enabled).`);
     console.log(`${result.status.toUpperCase()} ${name} (${result.durationMs} ms)${result.reason ? ` — ${result.reason}` : ''}`);
     if (result.error) console.error(result.error);
     await context.close();
@@ -76,7 +65,7 @@ async function smoke(name, run) {
 
 const visit = page => page.goto(base.href);
 async function json(page, path) {
-  const response = await page.request.get(new URL(path, base).href, { timeout: 15_000 });
+  const response = await page.request.get(new URL(path, base).href, { timeout: 15_000, maxRedirects: 0 });
   assert(response.ok(), `${path}: HTTP ${response.status()}`);
   return response.json();
 }
@@ -95,7 +84,7 @@ try {
   });
 
   await smoke('kansas-plan', async (page, result) => {
-    await page.goto(new URL('#/explore?lat=38.1095&lon=-100.706&label=Finney', base).href);
+    await page.goto(new URL(`#/explore?lat=${kansasPoint.lat}&lon=${kansasPoint.lon}&label=Finney`, base).href);
     await page.getByRole('heading', { name: 'Three quick questions' }).waitFor({ timeout: 120_000 });
     await page.getByRole('group', { name: 'Crop grown this season' }).getByRole('button', { name: 'Corn', exact: true }).click();
     await page.getByRole('group', { name: 'Water supply' }).getByRole('button').last().click();
@@ -130,21 +119,35 @@ try {
     const options = await json(page, '/api/fieldwatch/agent/options');
     if (options.available === false) return { skip: 'Target has no FIELD_AGENT binding (available=false).' };
     assert.equal(options.available, true, 'Missing Field Agent capability flag');
-    const preset = options.replays.find(replay => replay.label.startsWith('Late June 2022'));
-    assert(preset, 'Late June 2022 replay preset missing');
-    await visit(page);
+    const preset = options.replays[0]; // ScheduledCheck offers only the first preset.
+    assert.equal(preset?.id, replayId, 'Late June 2022 replay preset missing');
+    assert.equal(preset.windowEnd, '2022-06-27', 'Unexpected replay window');
+    await page.goto(new URL('/#/field-watch', base).href);
     const agent = page.locator('.fw-agent');
-    await agent.getByRole('combobox', { name: /^Farm/ }).selectOption('finney-ks');
-    const button = agent.getByRole('button', { name: /Replay Late June 2022/ });
-    // A previous/concurrent invocation can have a pending run; let it settle, never cancel it.
+    await agent.waitFor();
+    const farm = agent.getByRole('combobox', { name: 'Farm', exact: true });
+    if (await farm.inputValue() !== 'finney-ks') await farm.selectOption('finney-ks');
+    const button = agent.getByRole('button', { name: 'Replay Late June 2022', exact: true });
     await button.waitFor();
-    await until(() => button.isEnabled(), 'existing pending run settles', 70_000);
-    const scheduled = page.waitForResponse(response => response.url().endsWith('/api/fieldwatch/agent/finney-ks/check') && response.request().method() === 'POST');
+    // Older UIs can render a malformed response as empty. Require the validated
+    // history state, including after every poll of an existing pending check.
+    await until(async () => {
+      const state = await agent.locator('.fw-agent-controls').getAttribute('data-history');
+      assert(['loading', 'pending', 'ready'].includes(state), 'Finney scheduled check history unavailable');
+      return state === 'ready' && await button.isEnabled();
+    }, 'existing pending run settles', 70_000);
+    assert.equal(await farm.inputValue(), 'finney-ks');
+    await agent.locator('.fw-row').or(agent.getByText('No scheduled checks for this farm yet.', { exact: true })).first().waitFor();
+    const checkUrl = new URL('/api/fieldwatch/agent/finney-ks/check', base).href;
     const started = Date.now();
-    await button.click();
-    const response = await scheduled;
+    const [response] = await Promise.all([
+      page.waitForResponse(response => response.url() === checkUrl && response.request().method() === 'POST'),
+      button.click(),
+    ]);
     assert(response.ok(), `Schedule failed: HTTP ${response.status()}`);
-    const { run } = await response.json();
+    const { run, created } = await response.json();
+    assert.equal(created, true, 'Another run was already pending; not counting it as a new replay');
+    assert.match(run.runId, /\S/, 'Missing scheduled run ID');
     assert.equal(run.mode, 'replay');
     assert.equal(run.replayId, preset.id);
     assert.equal(run.fieldId, 'finney-ks');
@@ -161,7 +164,8 @@ try {
     assert(result.completionMs <= 70_000, 'Replay exceeded 70 seconds');
     // Read back the same run in the browser too, not an old Dry spell row.
     await page.reload();
-    const row = agent.locator('.fw-row').filter({ has: page.locator('code', { hasText: run.runId }) });
+    const id = page.locator('code').and(page.getByText(run.runId, { exact: true }));
+    const row = agent.locator('.fw-row').filter({ has: id });
     await row.locator('.fw-dry').waitFor();
     assert.match(await row.innerText(), /Historical replay/);
   });

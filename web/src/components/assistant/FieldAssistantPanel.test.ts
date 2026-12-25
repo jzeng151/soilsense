@@ -32,6 +32,23 @@ it("prompts for a ZIP without requesting a plan when no location is selected", a
   expect(fetcher.mock.calls.every(call => String(call[0]).includes("/status"))).toBe(true);
 });
 
+it("localizes the selected GPS point without resetting the assistant on a label change", async () => {
+  localStorage.setItem("soilsense.language", "ko");
+  const fetcher = vi.fn(async () => Response.json({ configured: false }));
+  vi.stubGlobal("fetch", fetcher);
+  const context = { lat: 42.03, lon: -93.62, label: "Your location" };
+  const render = (displayLabel: string) => act(async () => root.render(createElement(LanguageProvider, {
+    children: createElement(FieldAssistantPanel, { context, displayLabel, sharedPlan: null }),
+  })));
+  await render("Your location");
+  const input = host.querySelector("textarea");
+  expect(input).not.toBeNull();
+  await render("내 위치");
+  expect(host.querySelector(".fa-greeting p")?.textContent).toBe("선택한 위치: 내 위치");
+  expect(host.querySelector("textarea")).toBe(input);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 it("loads actual returned crops with explicit defaults and keeps facts usable without AI", async () => {
   const fetcher = vi.fn(async (url: RequestInfo | URL) => String(url).endsWith("/status") ? Response.json({ configured: false }) : Response.json(planFixture));
   vi.stubGlobal("fetch", fetcher);

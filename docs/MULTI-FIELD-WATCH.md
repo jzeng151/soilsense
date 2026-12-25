@@ -2,7 +2,7 @@
 
 ## Enablement and compatibility
 
-This feature is dark unless the Worker environment has `FIELDS_ENABLED` set to the exact string `on`. The committed Wrangler configuration intentionally does not enable it. No new binding or D1 migration is required: the existing optional `FIELD_AGENT` SQLite Durable Object namespace hosts both field agents and one fixed `__registry` instance.
+This feature is dark unless the Worker environment has `FIELDS_ENABLED` set to the exact string `on`. `wrangler.jsonc` enables it for the deployed site; `wrangler.offline.jsonc` does not. No new binding or D1 migration is required: the existing optional `FIELD_AGENT` SQLite Durable Object namespace hosts both field agents and one fixed `__registry` instance.
 
 `GET /api/fields/status` is the shared discovery endpoint. My Fields renders only after it returns `enabled: true`; errors and disabled responses render no panel. The existing demo Field Watch stays available, and demo options/check/runs/watch responses are unchanged by the flag. Registered-field routes return JSON 404 when disabled. The map boundary selection from F1 (`selectedFields`) feeds My Fields directly.
 

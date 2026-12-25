@@ -1,6 +1,6 @@
 # Sensor pixel fit (display-only, opt-in)
 
-`SensorFitCard` is rendered only after `/api/fields/status` returns HTTP 200 with `enabled: true`. The server status route comes from F1 and requires `FIELDS_ENABLED=on`; no default Wrangler variable is added. Failures and timeouts hide the card. No geometry, counts, category, or threshold enters the planner, cache identities, or Field Watch rules. Props: `{ fields: FieldBoundary[]; plan?: PlanResponse }`. Each outline is evaluated separately; adjacent outlines are not dissolved.
+`SensorFitCard` is rendered only after `/api/fields/status` returns HTTP 200 with `enabled: true`. The server status route comes from F1 and requires `FIELDS_ENABLED=on`, which `wrangler.jsonc` sets for the deployed site. Failures and timeouts hide the card. No geometry, counts, category, or threshold enters the planner, cache identities, or Field Watch rules. Props: `{ fields: FieldBoundary[]; plan?: PlanResponse }`. Each outline is evaluated separately; adjacent outlines are not dissolved.
 
 ## Product inventory and primary documentation
 

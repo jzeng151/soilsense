@@ -1,8 +1,8 @@
-# Public field outlines (opt-in)
+# Public field outlines
 
 ## Enable and integration
 
-Off by default. Set Worker `FIELDS_ENABLED=on` explicitly (local example below). This shared switch also enables [My Fields registration and monitoring](MULTI-FIELD-WATCH.md), not just public outlines. Review both before enabling it. `/api/fields/status` and `/api/fields` otherwise return HTTP 404 with exactly `{"error":"fields disabled"}`. The browser renders controls only after the status endpoint returns `enabled:true`.
+`wrangler.jsonc` sets `FIELDS_ENABLED=on` for the deployed site. The code default and `wrangler.offline.jsonc` stay off, so set it explicitly for offline development (example below). This shared switch also enables [My Fields registration and monitoring](MULTI-FIELD-WATCH.md), not just public outlines. Review both before changing it; removing it also stops registered-field monitoring. `/api/fields/status` and `/api/fields` otherwise return HTTP 404 with exactly `{"error":"fields disabled"}`. The browser renders controls only after the status endpoint returns `enabled:true`.
 
 ```sh
 npm ci

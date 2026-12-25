@@ -2,11 +2,10 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { fields } from '../src/worker/routes/fields';
 describe('field boundary feature flag', () => {
-  it('keeps outlines and registration opt-in in the shipped Wrangler configs', () => {
-    for (const config of ['wrangler.jsonc', 'wrangler.offline.jsonc']) {
-      const source = readFileSync(config, 'utf8');
-      expect(/^\s*"FIELDS_ENABLED"\s*:\s*"on"/m.test(source), config).toBe(false);
-    }
+  it('turns fields on for the deployed site only, so a deploy cannot silently switch them off', () => {
+    const enabled = (config: string) => /^\s*"FIELDS_ENABLED"\s*:\s*"on"/m.test(readFileSync(config, 'utf8'));
+    expect(enabled('wrangler.jsonc')).toBe(true);
+    expect(enabled('wrangler.offline.jsonc')).toBe(false);
   });
   it('defaults to the exact disabled response', async () => {
     const response = await fields.request('/status', {}, {});
